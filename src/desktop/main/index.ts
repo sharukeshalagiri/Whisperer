@@ -1308,8 +1308,14 @@ class DesktopMainRuntime {
     this.handle(CHANNELS.meetings.delete, async ({ id }) => {
       if (this.meetingCapture?.id === id) throw new Error('Stop the recording before deleting this meeting.');
       const scopeEpoch = this.meetingScopeEpoch;
+      // Offline, the meeting goes now and the server delete waits in the outbox (audit A15); a
+      // refusal from the server itself still stops the delete.
+      let offline = false;
       try { await this.api.deleteMeeting(id); }
-      catch (error) { if (!(error instanceof ApiError && error.status === 404)) throw error; }
+      catch (error) {
+        if (error instanceof ApiError && error.status !== 404) throw error;
+        offline = !(error instanceof ApiError);
+      }
       if (scopeEpoch !== this.meetingScopeEpoch) throw new Error('The session changed.');
       const segments = this.store.listMeetingSegments(id);
       for (const segment of segments) {
@@ -1319,6 +1325,7 @@ class DesktopMainRuntime {
       }
       this.store.discardOutboxForEntity(id);
       this.removeMeeting(id);
+      if (offline) this.meetingSync.queueDelete(id);
       this.emit(CHANNELS.events.meetingsChanged, undefined);
     });
     this.handle(CHANNELS.meetings.captureStart, async ({ title }, event) => this.startMeeting(title, event));

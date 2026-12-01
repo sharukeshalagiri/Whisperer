@@ -5,11 +5,13 @@ import { ApiError, type ApiMeeting, type ApiService } from './ApiService';
 import type { LocalMeeting, LocalMeetingSegment, LocalOutboxItem } from '../storage/models';
 import { LocalStore } from '../storage/LocalStore';
 
-type MeetingApi = Pick<ApiService, 'createMeeting' | 'patchMeeting' | 'getMeeting' | 'listMeetings' | 'resumeMeeting' | 'finishMeeting' | 'uploadMeetingSegment' | 'patchMeetingTranscript' | 'patchMeetingSummary' | 'putDictationMetric'>;
+type MeetingApi = Pick<ApiService, 'createMeeting' | 'patchMeeting' | 'getMeeting' | 'listMeetings' | 'resumeMeeting' | 'finishMeeting' | 'uploadMeetingSegment' | 'patchMeetingTranscript' | 'patchMeetingSummary' | 'putDictationMetric' | 'deleteMeeting'>;
 
 /** Coordinates account-scoped durable delivery and authoritative meeting cache refreshes. */
 export class MeetingSyncService {
   private flight: { scope: string; promise: Promise<void> } | null = null;
+  /** Meetings deleted on the server during this run of the app, so a stale listing cannot restore them. */
+  private readonly deleted = new Set<string>();
 
   /** Args: api delivers generated requests; store owns pending work; readSegment checks containment; scopeToken identifies the active account. */
   public constructor(
@@ -45,6 +47,12 @@ export class MeetingSyncService {
   public queueText(kind: 'meeting-transcript' | 'meeting-summary', input: { id: string; text: string; revision: number }): void {
     this.enqueue(kind, input.id, input);
   }
+
+  /**
+   * Enqueues the server delete of a meeting already removed from this device while the server was
+   * unreachable (audit A15). It is delivered before any listing, and the meeting is not cached again.
+   */
+  public queueDelete(meetingId: string): void { this.enqueue('meeting-delete', meetingId, { meetingId }); }
 
   /** Serializes delivery per account, including operations queued while a request is in flight. */
   public async sync(): Promise<void> {
@@ -129,6 +137,13 @@ export class MeetingSyncService {
       case 'meeting-metadata':
         response = await this.api.patchMeeting({ id: stringAt(payload, 'id'), title: stringAt(payload, 'title'), revision: numberAt(payload, 'revision') });
         break;
+      case 'meeting-delete': {
+        const meetingId = stringAt(payload, 'meetingId');
+        try { await this.api.deleteMeeting(meetingId); }
+        catch (error) { if (!(error instanceof ApiError && error.status === 404)) throw error; }
+        this.deleted.add(meetingId);
+        return;
+      }
       case 'meeting-resume': response = await this.api.resumeMeeting(stringAt(payload, 'meetingId')); break;
       case 'meeting-finish': response = await this.api.finishMeeting(stringAt(payload, 'meetingId')); break;
       case 'meeting-segment': {
@@ -168,8 +183,10 @@ export class MeetingSyncService {
 
   /** Merges remote content while keeping unacknowledged edits and unsent recording durations. */
   private cache(remote: ApiMeeting, acknowledgedId?: string): void {
-    const previous = this.store.getMeeting(remote.id);
     const outbox = this.store.listOutbox().filter((item) => item.id !== acknowledgedId);
+    // A meeting the user deleted stays deleted, whatever a listing or late response says.
+    if (this.deleted.has(remote.id) || outbox.some((item) => item.kind === 'meeting-delete' && item.entityId === remote.id)) return;
+    const previous = this.store.getMeeting(remote.id);
     const pending = outbox.filter((item) => item.entityId === remote.id);
     const unsentDuration = this.store.listMeetingSegments(remote.id)
       .filter((segment) => segment.status !== 'synced').reduce((sum, segment) => sum + segment.durationMs, 0);
