@@ -323,3 +323,89 @@ def test_model_loading_turns_onnxruntime_telemetry_off_first(
     inference.load_onnx_asr(spec, Path())
 
     assert calls == ["telemetry off", "model loaded, ORT_DISABLE_TELEMETRY=1"]
+
+
+class _WarmStore:
+    """A store whose model is installed and verified, and which must never download."""
+
+    def __init__(self, path: Path, installed: bool = True) -> None:
+        """Remember the model folder and whether it is installed."""
+        from whisperer_api.model_store import ModelStore
+
+        def forbidden() -> httpx.AsyncClient:
+            raise AssertionError("warm-up must never download")
+
+        self._store = ModelStore(path, forbidden)
+        self._path = path
+        self._installed = installed
+
+    def is_installed(self, spec: object) -> bool:
+        """Report the fixed install state."""
+        return self._installed
+
+    def verify(self, spec: object) -> Path:
+        """Pretend the installed files verified."""
+        return self._path
+
+    def __getattr__(self, name: str) -> object:
+        """Forward anything else to a real store that cannot reach the network."""
+        return getattr(self._store, name)
+
+
+def test_prepare_warms_an_installed_model_with_one_silent_second(tmp_path: Path) -> None:
+    """The first dictation should not pay ONNX Runtime's first-inference cost (#20)."""
+    pytest.importorskip("numpy")
+    from whisperer_api.inference import OnnxSpeechProvider
+    from whisperer_api.model_store import CATALOG
+
+    calls: list[tuple[int, int]] = []
+
+    class FakeRecognizer:
+        def recognize(self, samples: object, *, sample_rate: int) -> str:
+            calls.append((len(samples), sample_rate))  # type: ignore[arg-type]
+            return ""
+
+    provider = OnnxSpeechProvider(
+        _WarmStore(tmp_path),  # type: ignore[arg-type]
+        CATALOG["istupakov/parakeet-tdt-0.6b-v3-onnx"],
+        loader=lambda spec, path: FakeRecognizer(),
+    )
+    asyncio.run(provider.prepare())
+
+    assert calls == [(16_000, 16_000)]
+    assert provider.status()[0] == "ready"
+
+
+def test_a_failed_warm_up_is_harmless_and_a_missing_model_is_not_warmed(tmp_path: Path) -> None:
+    """Warm-up errors are swallowed; a model that is not installed is neither loaded nor fetched."""
+    pytest.importorskip("numpy")
+    from whisperer_api.inference import OnnxSpeechProvider
+    from whisperer_api.model_store import CATALOG
+
+    attempts: list[int] = []
+
+    class FlakyRecognizer:
+        def recognize(self, samples: object, *, sample_rate: int) -> str:
+            attempts.append(len(samples))  # type: ignore[arg-type]
+            if len(attempts) == 1:
+                raise RuntimeError("first inference failed")
+            return " recognized "
+
+    provider = OnnxSpeechProvider(
+        _WarmStore(tmp_path),  # type: ignore[arg-type]
+        CATALOG["istupakov/parakeet-tdt-0.6b-v3-onnx"],
+        loader=lambda spec, path: FlakyRecognizer(),
+    )
+    asyncio.run(provider.prepare())
+    assert provider.status()[0] == "ready"
+    assert asyncio.run(provider.transcribe(_wav(), "a.wav", "audio/wav", None)) == "recognized"
+
+    loads: list[object] = []
+    missing = OnnxSpeechProvider(
+        _WarmStore(tmp_path, installed=False),  # type: ignore[arg-type]
+        CATALOG["istupakov/parakeet-tdt-0.6b-v3-onnx"],
+        loader=lambda spec, path: loads.append(path),  # type: ignore[arg-type,func-returns-value]
+    )
+    asyncio.run(missing.prepare())
+    assert loads == []
+    assert missing.status()[0] == "missing"

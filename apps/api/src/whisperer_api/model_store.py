@@ -120,7 +120,9 @@ CATALOG: dict[str, ModelSpec] = {
             title="Parakeet TDT 0.6B v3 (int8)",
             license="cc-by-4.0",
             languages=_PARAKEET_LANGUAGES,
-            window_seconds=60.0,
+            # 60 s windows let Parakeet drop whole passages; 30 s halved the dropped words in the
+            # benchmark (docs/benchmarks.md, #18). speech_repair recovers the rest.
+            window_seconds=30.0,
             files=(
                 ModelFile(
                     "config.json",

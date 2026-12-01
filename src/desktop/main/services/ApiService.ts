@@ -185,12 +185,12 @@ export class ApiService {
   /** Delete a private substitution. Args: id is the owned entry identifier. Returns: nothing. */
   async deleteDictionary(id: string): Promise<void> { await this.authorized((client) => operations.deleteDictionaryEntry({ client, path: { entry_id: id } })); }
 
-  /** Upload capture through the generated multipart contract. Args: input contains audio; signal cancels HTTP. Returns: server transcript, never a history fetch. */
-  transcribe(input: { audio: Uint8Array; filename: string; contentType: string }, signal: AbortSignal): Promise<TranscriptResponse> {
+  /** Upload capture through the generated multipart contract. Args: input contains audio; signal cancels HTTP; timeoutMs bounds the request. Returns: server transcript, never a history fetch. */
+  transcribe(input: { audio: Uint8Array; filename: string; contentType: string }, signal: AbortSignal, timeoutMs = 120000): Promise<TranscriptResponse> {
     const settings = this.options.settings.get();
     const audio = Uint8Array.from(input.audio);
     const file = new File([audio], input.filename, { type: input.contentType });
-    return this.authorized((client) => operations.createTranscription({ client, body: { file }, query: { ...(settings.language ? { language: settings.language } : {}), polish: settings.polish } }), signal, 120000);
+    return this.authorized((client) => operations.createTranscription({ client, body: { file }, query: { ...(settings.language ? { language: settings.language } : {}), polish: settings.polish } }), signal, timeoutMs);
   }
 
   /** Creates an authoritative meeting under a caller-stable UUID. */

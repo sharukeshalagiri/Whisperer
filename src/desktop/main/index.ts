@@ -67,6 +67,7 @@ import { UpdateService } from './services/UpdateService';
 import { RELEASE_FEED } from '../shared/releases';
 import { LocalStore, openLocalStore } from './storage/LocalStore';
 import { localAssetType, resolveLocalAsset } from './runtime/LocalAssetResolver';
+import { transcribeDictation } from './runtime/DictationRetry';
 import { RecordingCoordinator } from './runtime/RecordingCoordinator';
 import { applyRecordingPhaseReport } from './runtime/RecordingPhaseReport';
 import { TransformCoordinator } from './runtime/TransformCoordinator';
@@ -1564,7 +1565,7 @@ class DesktopMainRuntime {
     const submissionEpoch = this.recordingCancellationEpoch;
     this.publishState();
     try {
-      const result = await this.recordingCoordinator.submit((signal) => this.api.transcribe(submission, signal));
+      const result = await this.recordingCoordinator.submit((signal) => transcribeDictation((attemptSignal, timeoutMs) => this.api.transcribe(submission, attemptSignal, timeoutMs), { signal, durationMs: submission.durationMs }));
       if (submissionEpoch !== this.recordingCancellationEpoch) throw new Error('Transcription cancelled');
       const snippets = this.store.listSnippets();
       const expanded = expandSpokenSnippets(result.text, snippets);
