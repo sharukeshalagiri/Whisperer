@@ -748,8 +748,14 @@ class OnnxSpeechProvider:
         primary = (language or "").split("-", 1)[0].split("_", 1)[0].lower()
         if self.spec.model_type == "whisper-ort" and primary.isalpha() and len(primary) <= 3:
             options["language"] = primary
+        repair = self._repairing_recognizer(recognizer)
         pieces = []
         for window in _windows(samples, self.spec.window_seconds):
+            if repair is not None:
+                text = repair(window)
+                if text:
+                    pieces.append(text)
+                continue
             try:
                 text = recognizer.recognize(window, sample_rate=16_000, **options)
             except KeyError:
@@ -759,6 +765,32 @@ class OnnxSpeechProvider:
             if text.strip():
                 pieces.append(text.strip())
         return " ".join(pieces)
+
+    def _repairing_recognizer(self, recognizer: Recognizer) -> Callable[[Any], str] | None:
+        """Return a dropped-passage-repairing recognizer for transducer models, else None.
+
+        Transducer models (Parakeet TDT) report a start time per token, which is what makes a
+        skipped passage visible; Whisper reports none and keeps its plain path.
+
+        Args:
+            recognizer: Loaded model.
+
+        Returns:
+            A window recognizer that repairs dropped passages, or None.
+        """
+        with_timestamps = getattr(recognizer, "with_timestamps", None)
+        if not self.spec.model_type.startswith("nemo-") or not callable(with_timestamps):
+            return None
+        timestamped = with_timestamps()
+        repair_module = import_module("whisperer_api.speech_repair")
+
+        def recognize(window: Any) -> Any:  # noqa: ANN401
+            return timestamped.recognize(window, sample_rate=16_000)
+
+        def split(samples: Any) -> list[Any]:  # noqa: ANN401
+            return _windows(samples, repair_module.REPAIR_CHUNK_SECONDS)
+
+        return lambda window: repair_module.recognize_with_repair(recognize, window, split)
 
     def _emit(self, status: str, message: str) -> None:
         """Send one model lifecycle event.
