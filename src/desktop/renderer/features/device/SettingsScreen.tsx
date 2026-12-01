@@ -444,7 +444,7 @@ export function SettingsScreen({
                 onAction={() => void switchMode('remote')}
               />
               <SettingsRow
-                detail="Notes, meetings, history and dictionary entries made on this device stay here. They are not merged into a server account."
+                detail="Everything made on this device stays here. Sync, in Data and Privacy, can merge notes, dictionary entries and finished meeting text with your server account; dictation history, snippets and recordings stay on this device."
                 label="Your data"
               />
             </SettingsPanel>
