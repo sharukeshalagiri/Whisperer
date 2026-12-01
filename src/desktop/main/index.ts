@@ -1896,6 +1896,9 @@ class DesktopMainRuntime {
   /** Starts a distinct local audio segment while preserving the existing meeting id and prior audio. */
   private async resumeMeeting(id: string, event: IpcMainInvokeEvent): Promise<MeetingCaptureState> {
     this.requireHub(event);
+    // The same guards as Start: never record into a scope that is switching or being erased (audit A20).
+    if (this.modeSwitch.switching()) throw new Error('Whisperer is switching servers. Try again in a moment.');
+    if (this.erasingLocalData) throw new Error('On-device data is being deleted. Try again in a moment.');
     if (this.meetingCapture) throw new Error('A meeting is already recording.');
     const meeting = this.store.getMeeting(id);
     if (!meeting) throw new Error('Meeting was not found.');

@@ -320,6 +320,13 @@ export function MeetingCaptureProvider({ children, microphoneId = null }: Meetin
       if (command.command === 'stop') stopCapture(command);
       if (command.command === 'cancel') cancelCapture(command);
     });
+    // A start sent to a freshly opened hub can arrive before this listener exists (audit A20).
+    // Once subscribed, pick up a meeting the main process is still waiting to start; beginCapture
+    // ignores a second start for the same meeting.
+    void bridge?.bootstrap().then((current) => {
+      const pending = current.meetingCapture
+      if (pending?.status === 'starting') void beginCapture({ command: 'start', id: pending.id, title: pending.title })
+    }, () => undefined)
     const unsubscribeState = bridge?.events.onState((next) => {
       const capture = runtime.current;
       if (!capture || next.meetingCapture === null || next.meetingCapture.id !== capture.command.id || next.meetingCapture.status === 'error') {
