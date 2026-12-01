@@ -200,3 +200,35 @@ def test_deleting_an_account_compacts_the_database(
     monkeypatch.setattr(dependencies.database, "compact", lambda: calls.append("compact"))
     assert client.delete("/v1/me", headers=owner).status_code == 204
     assert calls == ["compact"]
+
+
+class _FailingPolish:
+    """Transcribes, then fails to polish, like a language model that is down."""
+
+    async def transcribe(
+        self, audio: bytes, filename: str, content_type: str, language: str | None
+    ) -> str:
+        return "spoken words"
+
+    async def polish(self, text: str) -> str:
+        raise ValueError("the language model failed")
+
+
+def test_the_response_says_when_polish_was_skipped(
+    two_users: tuple[TestClient, Any, dict[str, str], dict[str, str]],  # noqa: F811
+) -> None:
+    """A10: the raw text still comes back, and the desktop can tell the user why."""
+    from whisperer_api.resources import ResourceService
+
+    client, dependencies, owner, _ = two_users
+    upload = {"file": ("a.webm", WEBM_MAGIC + b"synthetic", "audio/webm")}
+    polish = {"polish": "true"}
+    polished = client.post("/v1/transcriptions", headers=owner, files=upload, params=polish)
+    assert polished.json()["polishSkipped"] is False
+    dependencies.resources = ResourceService(dependencies.clock, _FailingPolish())
+    skipped = client.post("/v1/transcriptions", headers=owner, files=upload, params=polish)
+    assert skipped.status_code == 200
+    assert skipped.json()["text"] == "spoken words"
+    assert skipped.json()["polishSkipped"] is True
+    unpolished = client.post("/v1/transcriptions", headers=owner, files=upload)
+    assert unpolished.json()["polishSkipped"] is False

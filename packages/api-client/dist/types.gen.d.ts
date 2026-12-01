@@ -1439,6 +1439,7 @@ export type TranscriptListResponse = {
  * language: Optional spoken language tag.
  * createdAt: Creation timestamp.
  * dictionaryReplacements: Number of substitutions applied before polish.
+ * polishSkipped: Polish was asked for but failed, so ``text`` is unpolished.
  */
 export type TranscriptResponse = {
     /**
@@ -1457,6 +1458,10 @@ export type TranscriptResponse = {
      * Language
      */
     language: string | null;
+    /**
+     * Polishskipped
+     */
+    polishSkipped?: boolean;
     /**
      * Rawtext
      */

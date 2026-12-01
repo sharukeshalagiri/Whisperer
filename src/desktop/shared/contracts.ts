@@ -387,6 +387,8 @@ export interface HistoryEntry {
   status: HistoryStatus
   /** Number of dictionary substitutions applied once by the authoritative transcription service. */
   dictionaryReplacements?: number
+  /** Polish was asked for but the language model failed, so the text is unpolished. */
+  polishSkipped?: boolean
 }
 
 /** Defines audio bytes and metadata accepted by transcription submission. */

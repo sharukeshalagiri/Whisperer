@@ -296,7 +296,7 @@ export function RecorderProvider({
         elapsedMs: durationMs,
         audioBytes: audio.byteLength,
         result: result ?? null,
-        message: result?.historyEntry.pasted ? 'Dictation completed and pasted.' : 'Dictation completed and copied.',
+        message: completionMessage(result),
         error: null,
       }, capture.take);
     } catch (error) {
@@ -323,7 +323,7 @@ export function RecorderProvider({
       failedTake.current = null;
       finishTake('submitted', {
         level: 0, elapsedMs: take.durationMs, audioBytes: take.audio.byteLength, result: result ?? null,
-        message: result?.historyEntry.pasted ? 'Dictation completed and pasted.' : 'Dictation completed and copied.', error: null,
+        message: completionMessage(result), error: null,
       });
     } catch (error) {
       finishTake('submitFailed', { level: 0, message: errorMessage(error), error: errorMessage(error) });
@@ -552,4 +552,10 @@ export function useRecorder(): RecorderContextValue {
   const context = useContext(RecorderContext);
   if (!context) throw new Error('useRecorder must be used inside RecorderProvider.');
   return context;
+}
+
+/** The pill's message for a finished dictation, saying when polish could not run. */
+function completionMessage(result: { historyEntry: { pasted: boolean; polishSkipped?: boolean } } | undefined): string {
+  const done = result?.historyEntry.pasted ? 'Dictation completed and pasted.' : 'Dictation completed and copied.'
+  return result?.historyEntry.polishSkipped ? `${done} Polish was skipped because the language model did not answer.` : done
 }

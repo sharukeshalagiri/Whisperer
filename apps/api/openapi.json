@@ -2022,7 +2022,7 @@
       },
       "TranscriptResponse": {
         "additionalProperties": false,
-        "description": "Represent a persisted transcription.\n\nArgs:\n    id: Stable transcript ID.\n    text: Final presentation text.\n    rawText: Upstream text before substitutions.\n    language: Optional spoken language tag.\n    createdAt: Creation timestamp.\n    dictionaryReplacements: Number of substitutions applied before polish.",
+        "description": "Represent a persisted transcription.\n\nArgs:\n    id: Stable transcript ID.\n    text: Final presentation text.\n    rawText: Upstream text before substitutions.\n    language: Optional spoken language tag.\n    createdAt: Creation timestamp.\n    dictionaryReplacements: Number of substitutions applied before polish.\n    polishSkipped: Polish was asked for but failed, so ``text`` is unpolished.",
         "properties": {
           "createdAt": {
             "format": "date-time",
@@ -2049,6 +2049,11 @@
               }
             ],
             "title": "Language"
+          },
+          "polishSkipped": {
+            "default": false,
+            "title": "Polishskipped",
+            "type": "boolean"
           },
           "rawText": {
             "title": "Rawtext",

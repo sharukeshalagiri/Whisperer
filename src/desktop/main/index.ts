@@ -1578,6 +1578,8 @@ class DesktopMainRuntime {
         durationMs: submission.durationMs, id: randomUUID(), language: this.settings.get().language || 'en', pasted, rawText, status: 'completed', text,
       };
       this.store.addHistory({ ...entry, createdAt: Date.parse(entry.createdAt) });
+      // Shown once in the pill, not stored: the server returned the text unpolished (audit A10).
+      if ('polishSkipped' in result && result.polishSkipped === true) entry.polishSkipped = true;
       // The server applies dictionary substitutions during transcription; never apply them a second time locally.
       this.store.enqueueOutbox({
         attempts: 0, createdAt: Date.now(), entityId: entry.id, id: `metric:${entry.id}`,
