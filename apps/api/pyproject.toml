@@ -4,15 +4,15 @@ version = "0.1.0"
 description = "Whisperer FastAPI service"
 requires-python = ">=3.12"
 dependencies = [
-  "authlib>=1.6.5,<2",
+  "authlib>=1.9.10,<2",
   "fastapi>=0.162.2,<1",
   # Standalone FastMCP server runtime only: no model-provider SDK extras.
-  "fastmcp-slim[server]==4.1.6",
+  "fastmcp-slim[server]==4.2.0",
   "httpx>=0.28.1,<1",
   "joserfc>=1.4.0,<2",
   "pydantic>=2.11.9,<3",
   # Typed meeting AI calls against the OpenAI-compatible gateway; no Logfire or other providers.
-  "pydantic-ai-slim[openai]==2.66.0",
+  "pydantic-ai-slim[openai]==2.68.0",
   "pydantic-settings>=2.10.1,<3",
   "python-multipart>=0.0.20,<1",
   "sqlalchemy>=2.0.43,<3",
