@@ -1286,7 +1286,6 @@ class DesktopMainRuntime {
     this.handle(CHANNELS.overlay.startNotetaker, async (_payload, event) => this.startNotetakerFromOverlay(event));
     this.handle(CHANNELS.history.list, async () => this.history());
     this.handle(CHANNELS.history.delete, async ({ id }) => { this.store.deleteHistory(id); this.emit(CHANNELS.events.historyChanged, undefined); });
-    this.handle(CHANNELS.history.clear, async () => { this.store.clearHistory(); this.emit(CHANNELS.events.historyChanged, undefined); });
     this.handle(CHANNELS.history.copy, async ({ id }) => this.copyHistory(id));
     this.handle(CHANNELS.notes.list, async () => this.notes());
     this.handle(CHANNELS.notes.save, async (note) => this.saveNote(note));
@@ -1355,6 +1354,8 @@ class DesktopMainRuntime {
       return definitions;
     });
     this.handle(CHANNELS.transformations.start, async ({ definitionId }) => {
+      // No control uses this entry; acceptance drives the review flow through it (audit A19).
+      if (app.isPackaged) throw Object.assign(new Error('This control is not available.'), { code: 'FORBIDDEN' });
       const review = await this.transformCoordinator.start(definitionId);
       this.emit(CHANNELS.events.transformReview, review);
       return review;
@@ -1402,7 +1403,6 @@ class DesktopMainRuntime {
     this.handle(CHANNELS.window.openScratchpad, async ({ noteId }) => this.openScratchpad(noteId));
     this.handle(CHANNELS.clipboard.copy, async ({ text }) => { await clipboard.writeText(text); });
     this.handle(CHANNELS.diagnostics.export, async () => this.exportDiagnostics());
-    this.handle(CHANNELS.diagnostics.open, async () => { await shell.openPath(app.getPath('logs')); });
     this.handle(CHANNELS.updates.check, async () => this.updates.check());
     this.handle(CHANNELS.updates.open, async ({ target }) => this.openUpdate(target));
   }

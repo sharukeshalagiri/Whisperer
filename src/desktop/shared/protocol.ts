@@ -52,7 +52,6 @@ export const CHANNELS = {
   history: {
     list: 'history:list',
     delete: 'history:delete',
-    clear: 'history:clear',
     copy: 'history:copy',
   },
   notes: {
@@ -143,7 +142,6 @@ export const CHANNELS = {
   },
   diagnostics: {
     export: 'diagnostics:export',
-    open: 'diagnostics:open',
   },
   updates: {
     check: 'updates:check',
@@ -964,10 +962,6 @@ export const IPC_RUNTIME_SPECS = {
     request: z.object({ id: nonEmptyString }).strict(),
     response: ipcResultSchema(z.undefined()),
   },
-  [CHANNELS.history.clear]: {
-    request: emptyRequestSchema,
-    response: ipcResultSchema(z.undefined()),
-  },
   [CHANNELS.history.copy]: {
     request: z.object({ id: nonEmptyString }).strict(),
     response: ipcResultSchema(z.undefined()),
@@ -1195,10 +1189,6 @@ export const IPC_RUNTIME_SPECS = {
   [CHANNELS.diagnostics.export]: {
     request: emptyRequestSchema,
     response: ipcResultSchema(diagnosticsExportSchema),
-  },
-  [CHANNELS.diagnostics.open]: {
-    request: emptyRequestSchema,
-    response: ipcResultSchema(z.undefined()),
   },
   [CHANNELS.updates.check]: {
     request: emptyRequestSchema,
