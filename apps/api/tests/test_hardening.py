@@ -155,7 +155,7 @@ def test_logs_never_contain_transcript_text(
     transcript = client.post(
         "/v1/transcriptions",
         headers=owner,
-        files={"file": ("clip.webm", b"audio", "audio/webm")},
+        files={"file": ("clip.webm", b"\x1a\x45\xdf\xa3audio", "audio/webm")},
         data={"polish": "true"},
     )
     assert transcript.status_code == 200

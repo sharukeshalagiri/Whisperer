@@ -168,7 +168,7 @@ def test_failed_rename_keeps_previous_install(
     original = Path.rename
 
     def failing_rename(self: Path, target: Path) -> Path:
-        if self.name.startswith(".staging-"):
+        if self.name.startswith(".partial-"):
             raise OSError("disk full")
         return original(self, target)
 
@@ -207,3 +207,77 @@ def test_failed_restore_does_not_block_startup(
     monkeypatch.setattr(Path, "rename", failing_rename)
     store.clean_staging()
     assert "could not restore" in caplog.text
+
+
+def _ranged_client(served: dict[str, bytes], seen: list[tuple[str, str | None]], fail: set[str]):
+    """Serve files, honouring Range, and fail with a network error for names in ``fail``."""
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        name = request.url.path.rsplit("/", 1)[-1]
+        seen.append((name, request.headers.get("range")))
+        if name in fail:
+            raise httpx.ReadError("connection reset")
+        content = served[name]
+        ranged = request.headers.get("range")
+        if ranged:
+            start = int(ranged.removeprefix("bytes=").removesuffix("-"))
+            return httpx.Response(206, content=content[start:])
+        return httpx.Response(200, content=content)
+
+    return httpx.AsyncClient(transport=httpx.MockTransport(handle))
+
+
+def test_an_interrupted_download_resumes_without_refetching_finished_files(tmp_path: Path) -> None:
+    """E14: a network failure keeps verified progress; the next attempt fetches only the rest."""
+    spec = _spec()
+    seen: list[tuple[str, str | None]] = []
+    failing = ModelStore(
+        tmp_path, lambda: _ranged_client(_FILES, seen, {"vocab.txt"}), catalog={spec.id: spec}
+    )
+    with pytest.raises(ModelIntegrityError):
+        asyncio.run(failing.download(spec, lambda done, total: None))
+    assert not failing.is_installed(spec)
+
+    seen.clear()
+    store = ModelStore(
+        tmp_path, lambda: _ranged_client(_FILES, seen, set()), catalog={spec.id: spec}
+    )
+    store.clean_staging()
+    asyncio.run(store.download(spec, lambda done, total: None))
+    assert [name for name, _ in seen] == ["vocab.txt"]
+    store.verify(spec)
+    assert not [child for child in tmp_path.iterdir() if child.name.startswith(".partial")]
+
+
+def test_a_partial_file_continues_with_a_range_request(tmp_path: Path) -> None:
+    """E14: half a file is continued from where it stopped and still checked end to end."""
+    spec = _spec()
+    seen: list[tuple[str, str | None]] = []
+    store = ModelStore(
+        tmp_path, lambda: _ranged_client(_FILES, seen, set()), catalog={spec.id: spec}
+    )
+    partial = store.partial_path(spec)
+    partial.mkdir(parents=True)
+    half = _FILES["vocab.txt"][:3]
+    (partial / "vocab.txt").write_bytes(half)
+    asyncio.run(store.download(spec, lambda done, total: None))
+    assert ("vocab.txt", "bytes=3-") in seen
+    store.verify(spec)
+
+
+def test_a_corrupt_partial_file_is_fetched_again(tmp_path: Path) -> None:
+    """E14: a resumed file that fails its digest is discarded, never installed."""
+    spec = _spec()
+    seen: list[tuple[str, str | None]] = []
+    store = ModelStore(
+        tmp_path, lambda: _ranged_client(_FILES, seen, set()), catalog={spec.id: spec}
+    )
+    partial = store.partial_path(spec)
+    partial.mkdir(parents=True)
+    (partial / "vocab.txt").write_bytes(b"zz")
+    with pytest.raises(ModelIntegrityError):
+        asyncio.run(store.download(spec, lambda done, total: None))
+    assert not store.is_installed(spec)
+    assert not partial.exists()
+    asyncio.run(store.download(spec, lambda done, total: None))
+    store.verify(spec)

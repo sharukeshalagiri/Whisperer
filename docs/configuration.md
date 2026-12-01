@@ -29,7 +29,7 @@ Keep secrets out of Compose files, image layers, source and desktop clients. A l
 | `SPEECH_API_KEY` | none | No | Credential for `SPEECH_BASE_URL`, if that endpoint requires one. |
 | `LLM_BASE_URL` | none (use the gateway) | No | Dedicated OpenAI compatible chat endpoint for polish, summaries and transformations. Uses `LLM_API_KEY` only. |
 | `LLM_API_KEY` | none | No | Credential for `LLM_BASE_URL`, if that endpoint requires one. |
-| `DATABASE_URL` | `sqlite:///./whisperer.sqlite3` | No | SQLAlchemy database URL. Compose sets `sqlite:////data/api.sqlite3`. |
+| `DATABASE_URL` | `sqlite:///./api.sqlite3` | No | SQLAlchemy database URL. Compose sets `sqlite:////data/api.sqlite3`. |
 | `ACCESS_TOKEN_MINUTES` | `15` | No | Access token lifetime, from 1 through 60 minutes. |
 | `REFRESH_TOKEN_DAYS` | `30` | No | Refresh token lifetime, from 1 through 90 days. |
 | `OIDC_TIMEOUT_SECONDS` | `5` | No | Timeout for OIDC metadata and token operations. |
@@ -48,6 +48,8 @@ Keep secrets out of Compose files, image layers, source and desktop clients. A l
 | `MCP_ACCESS_TOKEN_MINUTES` | `60` | No | Lifetime of MCP access tokens issued by the proxy, from 5 through 1440 minutes. |
 
 `TRANSCRIPTION_MODEL` and `POLISH_MODEL` name the models on whichever endpoint serves each capability. Leave the dedicated speech and chat settings unset to keep one gateway for both.
+
+`GATEWAY_BASE_URL`, `SPEECH_BASE_URL` and `LLM_BASE_URL` must be `http` or `https` URLs without a user name or password; put keys in the matching `*_API_KEY` setting, where they never appear in logs. These URLs are trusted operator configuration: the server sends users' audio and text there, and no request can set or change them, so a user cannot point the server at another address (server-side request forgery). Whoever controls the environment controls where data goes, so protect it like the keys.
 
 Any account that authenticates with the configured provider may sign in unless `OIDC_ALLOWED_GROUPS` is a nonblank allowlist. A value still set to `CHANGE_ME` keeps readiness and authentication unavailable, and a `CHANGE_ME` allowlist fails closed rather than becoming unrestricted. Do not describe a deployment as having working sign in until `/v1/ready` succeeds.
 
@@ -79,7 +81,6 @@ Copy `.env.example` to `.env` and replace every `CHANGE_ME` with your own values
    make api-setup
    make api-lint
    make api-test
-   make api-contract
    make api-preflight
    docker compose config --quiet
    ```

@@ -553,6 +553,7 @@ export const historyEntrySchema = z
     pasted: z.boolean(),
     status: z.enum(['processing', 'completed', 'failed']),
     dictionaryReplacements: z.number().int().nonnegative().optional(),
+    polishSkipped: z.boolean().optional(),
   })
   .strict()
 

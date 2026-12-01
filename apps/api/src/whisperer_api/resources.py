@@ -106,6 +106,7 @@ class TranscriptionResult:
         language: Optional language hint supplied by the device.
         created_at: Creation timestamp.
         dictionary_replacements: Number of raw-text dictionary matches.
+        polish_skipped: Whether polish was asked for but failed, so the text is unpolished.
     """
 
     id: str
@@ -114,6 +115,7 @@ class TranscriptionResult:
     language: str | None
     created_at: datetime
     dictionary_replacements: int
+    polish_skipped: bool = False
 
 
 class ResourceService:
@@ -410,10 +412,12 @@ class ResourceService:
         """
         raw_text = await self._inference.transcribe(audio, filename, content_type, language)
         text, replacements = self._substitute(session, user_id, raw_text)
+        polish_skipped = False
         if polish:
             try:
                 text = await self._inference.polish(text)
             except ValueError as error:
+                polish_skipped = True
                 # The transcript is already good; a language-model failure must not discard it.
                 _LOGGER.warning(
                     "Polish failed (%s); returning the unpolished text.", type(error).__name__
@@ -425,6 +429,7 @@ class ResourceService:
             language=language,
             created_at=self._clock.now(),
             dictionary_replacements=replacements,
+            polish_skipped=polish_skipped,
         )
 
     async def create_transcript(

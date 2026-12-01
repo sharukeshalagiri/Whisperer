@@ -27,7 +27,7 @@ API authorization resolves the local user from the application's revocable beare
 
 `POST /v1/transcriptions` accepts bounded multipart audio and returns an inference result without creating a server transcript row. Existing result fields remain available. `dictionaryReplacements` reports the actual substitution count.
 
-The dictionary remains in a backend table associated with each user. Substitutions run once after optional polish, use word boundaries and longest matches, and do not reprocess inserted text. The desktop applies spoken snippets locally after the result returns. Meeting transcription, summaries and general text transformations never consult the dictionary.
+The dictionary remains in a backend table associated with each user. Substitutions run once, before optional polish, use word boundaries and longest matches, and do not reprocess inserted text. The desktop applies spoken snippets locally after the result returns. Meeting transcription, summaries and general text transformations never consult the dictionary.
 
 Historical server transcript routes remain compatibility surfaces while clients migrate. They must not become the new desktop history source. Previously stored rows are not erased by schema initialization.
 
@@ -161,9 +161,9 @@ sequenceDiagram
 | `POST /v1/inference/test {target: "speech" or "llm"}` | `{ok, latencyMs, message}` from a short synthetic request |
 | `DELETE /v1/local/data` | 204 after permanently deleting the device user and every row it owns (transcripts, notes, dictionary, meetings, segments and metrics), every file under `meeting-audio`, then `VACUUM` so deleted text does not remain in free SQLite pages. The runtime, models and configuration stay, and the next request starts a fresh empty device user. There is no remote equivalent yet; a remote deployment returns 404. |
 
-With the language model off or not set up, polish returns the dictated text unchanged. Transformations and note summaries return 409 `Language model is off.`, and meeting summaries record a failure without affecting the transcript. Dictation returns 503 while the speech model is missing and 415 for undecodable audio.
+With the language model off or not set up, polish returns the dictated text unchanged. Transformations and note summaries return 409 `Language model is off.`, a finished meeting queues no summary, and regenerating one returns 409 `Language model is off.`; transcripts are unaffected. Dictation returns 503 while the speech model is missing and 415 for undecodable audio.
 
-**On-device speech models.** Only catalog entries can be installed. Each one pins a Hugging Face commit, an onnx-asr model family and the size and SHA-256 of every file onnx-asr loads. Nothing downloads at startup. Downloads run only from an explicit request, are checked while streaming, are staged privately and are renamed into place only after every file matches. Each load re-hashes the files, and onnx-asr reads a local directory without network access. ONNX Runtime uses the CPU execution provider.
+**On-device speech models.** Only catalog entries can be installed. Each one pins a Hugging Face commit, an onnx-asr model family and the size and SHA-256 of every file onnx-asr loads. Nothing downloads at startup. Downloads run only from an explicit request, are checked while streaming, are staged privately and are renamed into place only after every file matches. An interrupted or cancelled download keeps what arrived and the next attempt continues each file with an HTTP Range request; a file that fails its size or digest check is deleted rather than resumed. Each load re-hashes the files, and onnx-asr reads a local directory without network access. ONNX Runtime uses the CPU execution provider.
 
 | Catalog id | Family | Download | Languages | License |
 | --- | --- | --- | --- | --- |
