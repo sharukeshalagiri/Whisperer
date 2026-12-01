@@ -1842,7 +1842,7 @@ class DesktopMainRuntime {
       ? { ...prior, title: input.title, syncState: 'pending' }
       : { createdAt: Date.parse(input.startedAt), durationMs: input.durationMs, id, status: 'complete', summary: '', title: input.title, transcript: '', syncState: 'pending', transcriptStatus: 'idle', summaryStatus: 'idle' });
     if (!prior) this.meetingSync.queueCreate(this.store.getMeeting(id)!);
-    else this.meetingSync.queueMetadata({ id, title: input.title, revision: prior.revision ?? 1 });
+    else this.meetingSync.queueMetadata({ id, title: input.title, revision: prior.revision ?? 1, previousTitle: prior.title });
     await this.meetingSync.sync();
     this.emit(CHANNELS.events.meetingsChanged, undefined);
     return this.meetings().find((meeting) => meeting.id === id)!;

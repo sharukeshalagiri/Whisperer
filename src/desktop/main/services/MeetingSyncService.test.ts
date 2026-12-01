@@ -118,6 +118,26 @@ describe('MeetingSyncService', () => {
     expect(store.getMeeting('meeting')?.durationMs).toBe(60000);
   });
 
+  test('a rename after a text edit retries once with the current revision, unless the title changed elsewhere', async () => {
+    const { store, service, api } = fixture();
+    store.saveMeeting({ id: 'meeting', title: 'Meeting', createdAt: 1, durationMs: 0, transcript: '', summary: '', status: 'complete', revision: 1 });
+    api.patchMeeting.mockRejectedValueOnce(new ApiError('The meeting changed.', 412)).mockResolvedValueOnce({ ...remote, title: 'Renamed meeting', revision: 4 });
+    api.getMeeting.mockResolvedValueOnce({ ...remote, title: 'Meeting', revision: 3 });
+    api.listMeetings.mockResolvedValue([{ ...remote, title: 'Renamed meeting', revision: 4 }]);
+    service.queueMetadata({ id: 'meeting', title: 'Renamed meeting', revision: 1, previousTitle: 'Meeting' });
+    await service.sync();
+    expect(api.patchMeeting).toHaveBeenLastCalledWith({ id: 'meeting', title: 'Renamed meeting', revision: 3 });
+    expect(store.listOutbox()).toEqual([]);
+    expect(store.getMeeting('meeting')?.title).toBe('Renamed meeting');
+
+    // Someone renamed it on another device: that is a real conflict, not retried.
+    api.patchMeeting.mockReset().mockRejectedValue(new ApiError('The meeting changed.', 412));
+    api.getMeeting.mockResolvedValueOnce({ ...remote, title: 'Renamed elsewhere', revision: 5 });
+    service.queueMetadata({ id: 'meeting', title: 'Mine', revision: 4, previousTitle: 'Renamed meeting' });
+    await service.sync();
+    expect(api.patchMeeting).toHaveBeenCalledTimes(1);
+  });
+
   test('makes a stale revision visible and permits subsequent events to be delivered', async () => {
     const { store, service, api } = fixture();
     store.saveMeeting({ id: 'meeting', title: 'Meeting', createdAt: 1, durationMs: 0, transcript: 'Conflict draft', summary: '', status: 'complete', syncState: 'pending' });

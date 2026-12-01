@@ -28,7 +28,11 @@ export class MeetingSyncService {
   }
 
   /** Enqueues a backend metadata edit rather than renaming only the local cache. */
-  public queueMetadata(input: { id: string; title: string; revision: number }): void {
+  /**
+   * Queues a rename. `previousTitle` lets delivery retry once after an unrelated revision bump
+   * (a transcript or summary edit) without overwriting a rename made elsewhere.
+   */
+  public queueMetadata(input: { id: string; title: string; revision: number; previousTitle?: string }): void {
     this.enqueue('meeting-metadata', input.id, input);
   }
 
@@ -139,9 +143,22 @@ export class MeetingSyncService {
       case 'meeting-create':
         response = await this.api.createMeeting({ id: stringAt(payload, 'id'), title: stringAt(payload, 'title'), startedAt: stringAt(payload, 'startedAt') });
         break;
-      case 'meeting-metadata':
-        response = await this.api.patchMeeting({ id: stringAt(payload, 'id'), title: stringAt(payload, 'title'), revision: numberAt(payload, 'revision') });
+      case 'meeting-metadata': {
+        const id = stringAt(payload, 'id');
+        const title = stringAt(payload, 'title');
+        try {
+          response = await this.api.patchMeeting({ id, title, revision: numberAt(payload, 'revision') });
+        } catch (error) {
+          // A text edit also bumps the meeting revision. Retry once when the title is still the one
+          // this rename replaced; a title changed elsewhere stays a visible conflict.
+          const previousTitle = payload.previousTitle;
+          if (!(error instanceof ApiError && error.status === 412) || typeof previousTitle !== 'string') throw error;
+          const current = await this.api.getMeeting(id);
+          if ((current.title !== previousTitle && current.title !== title) || current.revision === undefined) throw error;
+          response = await this.api.patchMeeting({ id, title, revision: current.revision });
+        }
         break;
+      }
       case 'meeting-delete': {
         const meetingId = stringAt(payload, 'meetingId');
         try { await this.api.deleteMeeting(meetingId); }
