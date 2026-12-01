@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { execFile } from 'node:child_process';
-import { appendFileSync, copyFileSync, createReadStream, existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
+import { appendFileSync, copyFileSync, createReadStream, existsSync, lstatSync, mkdirSync, openAsBlob, readFileSync, realpathSync, renameSync, rmSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { Readable } from 'node:stream';
 import { release } from 'node:os';
@@ -304,7 +304,8 @@ class DesktopMainRuntime {
     this.meetingSync = new MeetingSyncService(
       this.api,
       this.store,
-      (segment) => segment.audioPath && this.isContainedMeetingAudio(segment.audioPath) ? new Uint8Array(readFileSync(segment.audioPath)) : null,
+      // A file-backed blob: each upload attempt streams from disk instead of reading the segment into memory (audit E12).
+      async (segment) => segment.audioPath && this.isContainedMeetingAudio(segment.audioPath) ? openAsBlob(segment.audioPath, { type: segment.contentType }) : null,
       () => this.syncScopeToken(),
       (path) => { try { if (this.isContainedMeetingAudio(path)) rmSync(path, { force: true }); } catch { /* already gone */ } },
     );

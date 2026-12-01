@@ -13,11 +13,11 @@ export class MeetingSyncService {
   /** Meetings deleted on the server during this run of the app, so a stale listing cannot restore them. */
   private readonly deleted = new Set<string>();
 
-  /** Args: api delivers generated requests; store owns pending work; readSegment checks containment; scopeToken identifies the active account. */
+  /** Args: api delivers generated requests; store owns pending work; readSegment checks containment and opens the audio without reading it whole; scopeToken identifies the active account. */
   public constructor(
     private readonly api: MeetingApi,
     private readonly store: LocalStore,
-    private readonly readSegment: (segment: LocalMeetingSegment) => Uint8Array | null,
+    private readonly readSegment: (segment: LocalMeetingSegment) => Promise<Blob | null>,
     private readonly scopeToken: () => string | null,
     private readonly removeAudio: (path: string) => void = () => undefined,
   ) {}
@@ -151,7 +151,7 @@ export class MeetingSyncService {
         const segmentId = stringAt(payload, 'segmentId');
         const segment = this.store.listMeetingSegments(meetingId).find((candidate) => candidate.id === segmentId);
         if (!segment) throw new PermanentSyncError('Meeting segment was not found.');
-        const audio = this.readSegment(segment);
+        const audio = await this.readSegment(segment);
         if (!audio) throw new PermanentSyncError('Meeting segment audio is unavailable.');
         response = await this.api.uploadMeetingSegment({
           audio, contentType: segment.contentType, durationMs: segment.durationMs,
