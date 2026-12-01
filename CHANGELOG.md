@@ -4,6 +4,37 @@ All notable changes to Whisperer are recorded here. The format follows [Keep a C
 
 ## [Unreleased]
 
+### Security
+
+- Each window can reach only the controls it uses, and only from Whisperer's own page. Every web contents refuses navigation, redirects, pop-ups and `<webview>`, and packaged builds no longer open DevTools (audit B4, B5, B6).
+- Update links must be `https:` (plain `http:` only to this computer), the data-folder override accepts only a plain absolute local folder, the microphone permission check is limited to audio, and Windows helpers start PowerShell by its System32 path (B7, B8, B10, B12).
+- API responses carry `nosniff`, `Cache-Control: no-store` and, over HTTPS, HSTS. Uploads are checked against the declared audio format's signature, a segment can claim at most six hours, a repeated `/login` is a 409 and a malformed verifier challenge a 422, and expired sign-ins and their unredeemed tokens are purged (C6, C7, C8, C9, C12).
+- Configured inference URLs must be plain `http` or `https` without credentials, and the configuration guide describes the server-side request model. The container no longer writes an access log, which recorded sign-in codes (C10, C11).
+- Bridge methods no control used are removed, and the review entry point used only by a test driver is refused in packaged builds (A19).
+
+### Privacy
+
+- Log lines no longer contain your home folder or user name (D13). Database errors never carry SQL parameters, so they cannot log note or transcript text (D7). The preflight command no longer sends loopback requests through a proxy (D1).
+- Deleted dictionary phrases are kept on the server only as hashes, and sync tombstones older than 180 days are pruned (D6). Deleting a server account compacts its SQLite database (D12).
+- The erase dialog warns when sync at startup would bring server data back, and offers to turn it off first (D11).
+
+### Fixed
+
+- **Parakeet no longer drops passages from long audio (#18).** Stretches that were voiced but produced no words are recognised again in short pieces, and Parakeet windows are 30 s. Verified by simulation and unit tests; the benchmark against the real model on Windows is still to be rerun.
+- The first dictation after the on-device server starts is no longer slow: the installed model is warmed with one silent second, and nothing is downloaded (#20).
+- A short dictation that returns nothing or times out is retried once, within the same 120 s limit. The original whisper-base failure was not reproduced (#19).
+- The desktop acceptance run waits for the measured end of the backend-switch animation, which made it fail on Windows at some display scales (#21).
+- Insights shows which apps you dictated into (A7). A resumed meeting plays and exports every part (A12). Signing out while the server is unreachable no longer shows an error (A14), a synced meeting can be deleted offline (A15), and the Dictionary and Snippets tabs that filtered nothing are removed (A17).
+- "Open Whisperer at login" is hidden on Linux, where it did nothing, and the ignored `retainAudio` setting is gone (A18). The Notetaker shortcut works on a freshly opened hub, and Resume has Start's server-switch and erase guards (A20).
+- Delete on-device data starts the installed on-device server when it is stopped (D10). Meeting segments upload from disk instead of being read into memory for each attempt (E12), and a failed restart no longer keeps showing the old port (E13). Interrupted model downloads resume and are still checked against the pinned size and SHA-256 (E14).
+- The transcription response says when polish was skipped, and the pill tells you (A10). With the language model off, finishing a meeting no longer queues a summary that fails (A16).
+- Renaming a meeting right after editing its transcript or summary no longer ends in a conflict, and a save that joins a sync already running still sends its change.
+- The configuration guide's `DATABASE_URL` default and deploy steps, the API reference's order of dictionary substitution and polish, and the device-setup README are corrected (A22, A23, D8, D16). Settings › Account describes what Sync merges (A13).
+
+### Dependencies
+
+- Electron 45.5.0, Vite 8, electron-vite 6 and the other npm development updates; TypeScript stays at 6.0.3 and `@types/node` follows Electron's Node 24. Python updates to authlib, pydantic-ai-slim, fastmcp-slim, pytest-asyncio, ruff, dnspython and opentelemetry-api. Pillow 13, brotli 1.2.1 and CairoSVG 2.9.1 for the brand generators.
+
 ## [0.2.0-beta.2] - 2026-11-12
 
 A security, privacy and reliability release from a full audit and end-to-end runs on Linux and Windows. It contains no new features. Installers are still unsigned.
