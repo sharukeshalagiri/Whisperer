@@ -188,11 +188,13 @@ export function SettingsScreen({
     }
   }
 
-  async function eraseLocalData(): Promise<void> {
+  async function eraseLocalData(stopSync: boolean): Promise<void> {
     setBusy('erase-local')
     setError(undefined)
     setNotice(undefined)
     try {
+      // Turned off first, so a sync during or after the erase cannot copy account data back (audit D11).
+      if (stopSync) await updateDeviceSettings({ syncAtStartup: false })
       await window.whisperer.localData.erase()
       await onRefresh()
       setNotice('All on-device data was permanently deleted.')
@@ -582,7 +584,7 @@ export function SettingsScreen({
         />
       ) : null}
       {dialog === 'delete-account' ? <ConfirmDeleteAccount busy={busy === 'delete-account'} onCancel={() => setDialog(null)} onConfirm={() => void deleteAccount()} /> : null}
-      {dialog === 'erase-local' ? <ConfirmEraseLocalData busy={busy === 'erase-local'} onCancel={() => setDialog(null)} onConfirm={() => void eraseLocalData()} /> : null}
+      {dialog === 'erase-local' ? <ConfirmEraseLocalData busy={busy === 'erase-local'} onCancel={() => setDialog(null)} onConfirm={(stopSync) => void eraseLocalData(stopSync)} syncAtStartup={settings.syncAtStartup ?? false} /> : null}
     </main>
   )
 }
@@ -898,8 +900,9 @@ function ConfirmSignOut({
 const ERASE_CONFIRMATION = 'DELETE'
 
 /** Requires typing a confirmation word before permanently erasing on-device data. */
-export function ConfirmEraseLocalData({ busy, onCancel, onConfirm }: { busy: boolean; onCancel: () => void; onConfirm: () => void }): ReactElement {
+export function ConfirmEraseLocalData({ busy, onCancel, onConfirm, syncAtStartup = false }: { busy: boolean; onCancel: () => void; onConfirm: (stopSync: boolean) => void; syncAtStartup?: boolean }): ReactElement {
   const [typed, setTyped] = useState('')
+  const [stopSync, setStopSync] = useState(true)
   const cancelRef = useRef<HTMLButtonElement>(null)
   const confirmed = typed.trim() === ERASE_CONFIRMATION
   useEffect(() => {
@@ -929,6 +932,15 @@ export function ConfirmEraseLocalData({ busy, onCancel, onConfirm }: { busy: boo
           </ul>
           <p>Copies already on a Whisperer server stay there. Changes for that account that have not synced yet are lost.</p>
           <p>Downloaded models, inference choices and your settings stay. Data in a signed-in server account is not affected. This cannot be undone.</p>
+          {syncAtStartup ? (
+            <>
+              <p>Sync at startup is on, so the next time the on-device server starts, notes, dictionary entries and meeting text from your server account would be copied back here.</p>
+              <label className="settings-dialog__check">
+                <input checked={stopSync} disabled={busy} onChange={(event) => setStopSync(event.target.checked)} type="checkbox" />
+                Turn off sync at startup
+              </label>
+            </>
+          ) : null}
         </div>
         <label>
           Type {ERASE_CONFIRMATION} to confirm
@@ -936,7 +948,7 @@ export function ConfirmEraseLocalData({ busy, onCancel, onConfirm }: { busy: boo
         </label>
         <footer>
           <button className="settings-row-button" disabled={busy} onClick={onCancel} ref={cancelRef} type="button">Cancel</button>
-          <button className="settings-danger-button" disabled={busy || !confirmed} onClick={onConfirm} type="button">{busy ? 'Deleting…' : 'Delete permanently'}</button>
+          <button className="settings-danger-button" disabled={busy || !confirmed} onClick={() => onConfirm(syncAtStartup && stopSync)} type="button">{busy ? 'Deleting…' : 'Delete permanently'}</button>
         </footer>
       </section>
     </div>

@@ -238,6 +238,14 @@ describe('settings', () => {
     expect(html).toContain('Type DELETE to confirm')
     expect(html).toMatch(/<button[^>]*disabled=""[^>]*>Delete permanently<\/button>/)
     expect(html).toContain('This cannot be undone.')
+    expect(html).not.toContain('Sync at startup is on')
+  })
+
+  it('warns that sync at startup would bring server data back, and offers to turn it off (audit D11)', () => {
+    const html = renderToStaticMarkup(createElement(ConfirmEraseLocalData, { busy: false, onCancel: () => undefined, onConfirm: () => undefined, syncAtStartup: true }))
+    expect(html).toContain('Sync at startup is on')
+    expect(html).toMatch(/<input[^>]*type="checkbox"[^>]*checked=""/)
+    expect(html).toContain('Turn off sync at startup')
   })
 })
 
