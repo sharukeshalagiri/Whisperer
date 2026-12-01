@@ -141,7 +141,7 @@ test('pastes to a still-focused Windows target using bounded execFile options', 
 
   assert.deepEqual(result, { inserted: true, copied: true });
   assert.deepEqual(dependencies.clipboard.writes, ['finished dictation']);
-  assert.equal(invocations[2].file, 'powershell.exe');
+  assert.equal(invocations[2].file, 'C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe');
   assert.equal(invocations[2].options.timeout, 5000);
   assert.equal(invocations[2].options.shell, false);
   assert.equal(invocations[2].args.includes('100'), false);
@@ -600,4 +600,14 @@ test('restores the previous clipboard text after a successful paste', async () =
   assert.equal(result.inserted, true);
   await new Promise((resolve) => setTimeout(resolve, 1200));
   assert.equal(dependencies.clipboard.value, 'what the user copied');
+});
+
+test('starts Windows PowerShell by its System32 path, never through PATH', () => {
+  const { windowsPowerShellPath } = loadPlatformService();
+  assert.equal(windowsPowerShellPath({}), 'C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe');
+  assert.equal(windowsPowerShellPath({ SystemRoot: 'D:\\WINDOWS\\' }), 'D:\\WINDOWS\\System32\\WindowsPowerShell\\v1.0\\powershell.exe');
+  assert.equal(windowsPowerShellPath({ SYSTEMROOT: 'E:\\Win' }), 'E:\\Win\\System32\\WindowsPowerShell\\v1.0\\powershell.exe');
+  for (const unsafe of ['powershell', '.\\Windows', '\\\\server\\share', 'C:\\Users\\x\\..\\evil', 'C:\\Win;C:\\evil', 'C:\\%TEMP%']) {
+    assert.equal(windowsPowerShellPath({ SystemRoot: unsafe }), 'C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe', unsafe);
+  }
 });

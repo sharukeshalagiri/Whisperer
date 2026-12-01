@@ -192,8 +192,6 @@ const desktopApi: DesktopApi = {
     list: (): Promise<HistoryEntry[]> => invoke(CHANNELS.history.list, {}),
     /** Deletes one local history item. */
     delete: (id: string): Promise<void> => invoke(CHANNELS.history.delete, { id }),
-    /** Deletes all local history items. */
-    clear: (): Promise<void> => invoke(CHANNELS.history.clear, {}),
     /** Copies one local history item's text using the native clipboard. */
     copy: (id: string): Promise<void> => invoke(CHANNELS.history.copy, { id }),
   },
@@ -359,8 +357,6 @@ const desktopApi: DesktopApi = {
   diagnostics: {
     /** Exports redacted diagnostics using a user-selected local destination. */
     export: (): Promise<DiagnosticsExport> => invoke(CHANNELS.diagnostics.export, {}),
-    /** Opens the platform diagnostics location. */
-    open: (): Promise<void> => invoke(CHANNELS.diagnostics.open, {}),
   },
   updates: {
     /** Checks the public release feed now. */

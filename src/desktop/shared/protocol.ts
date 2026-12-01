@@ -52,7 +52,6 @@ export const CHANNELS = {
   history: {
     list: 'history:list',
     delete: 'history:delete',
-    clear: 'history:clear',
     copy: 'history:copy',
   },
   notes: {
@@ -143,7 +142,6 @@ export const CHANNELS = {
   },
   diagnostics: {
     export: 'diagnostics:export',
-    open: 'diagnostics:open',
   },
   updates: {
     check: 'updates:check',
@@ -483,14 +481,26 @@ export const meetingCaptureCommandSchema = z
 
 /** Validates the renderer-safe startup state. */
 /** Validates one offered release; main also applies it to feed data before keeping it. */
+/** Whether a release link may open: https anywhere, plain http only to this computer (audit B7). */
+export function isSafeReleaseUrl(value: string): boolean {
+  try {
+    const url = new URL(value)
+    return url.protocol === 'https:' || (url.protocol === 'http:' && ['127.0.0.1', 'localhost', '[::1]'].includes(url.hostname))
+  } catch {
+    return false
+  }
+}
+
+const releaseUrlSchema = z.url({ protocol: /^https?$/ }).refine(isSafeReleaseUrl, 'Release links must use https.')
+
 export const updateInfoSchema = z
   .object({
     version: nonEmptyString,
     name: nonEmptyString,
     prerelease: z.boolean(),
     publishedAt: timestampSchema.nullable(),
-    pageUrl: z.url({ protocol: /^https?$/ }),
-    downloadUrl: z.url({ protocol: /^https?$/ }),
+    pageUrl: releaseUrlSchema,
+    downloadUrl: releaseUrlSchema,
     assetName: nonEmptyString,
     bytes: z.number().int().nonnegative(),
   })
@@ -952,10 +962,6 @@ export const IPC_RUNTIME_SPECS = {
     request: z.object({ id: nonEmptyString }).strict(),
     response: ipcResultSchema(z.undefined()),
   },
-  [CHANNELS.history.clear]: {
-    request: emptyRequestSchema,
-    response: ipcResultSchema(z.undefined()),
-  },
   [CHANNELS.history.copy]: {
     request: z.object({ id: nonEmptyString }).strict(),
     response: ipcResultSchema(z.undefined()),
@@ -1183,10 +1189,6 @@ export const IPC_RUNTIME_SPECS = {
   [CHANNELS.diagnostics.export]: {
     request: emptyRequestSchema,
     response: ipcResultSchema(diagnosticsExportSchema),
-  },
-  [CHANNELS.diagnostics.open]: {
-    request: emptyRequestSchema,
-    response: ipcResultSchema(z.undefined()),
   },
   [CHANNELS.updates.check]: {
     request: emptyRequestSchema,

@@ -70,7 +70,11 @@ import { localAssetType, resolveLocalAsset } from './runtime/LocalAssetResolver'
 import { RecordingCoordinator } from './runtime/RecordingCoordinator';
 import { applyRecordingPhaseReport } from './runtime/RecordingPhaseReport';
 import { TransformCoordinator } from './runtime/TransformCoordinator';
+import { channelAllowed, windowRoleForRoute, type WindowRole } from './runtime/ChannelAccess';
+import { dataDirectoryOverride } from './runtime/DataDirectory';
+import { mediaCheckAllowed } from './runtime/MediaPermission';
 import { SenderGuard } from './runtime/SenderGuard';
+import { installWebContentsGuard } from './runtime/WebContentsGuard';
 import { clampOverlayBounds, dockOverlayBounds, dockOverlayWindowBounds, nearestOverlayDockEdge, parseOverlayDockEdge, type OverlayBounds, type OverlayPosition } from './runtime/OverlayGeometry';
 import { overlayHoverActions, overlayPresentation, overlayWindowLayout, TRANSFORM_POPUP_SIZES, TRANSFORM_POPUP_TIMEOUT_MS, type OverlayDockEdge } from '../shared/overlay';
 import { expandSpokenSnippets } from './runtime/SnippetExpander';
@@ -172,6 +176,8 @@ class DesktopMainRuntime {
   private readonly noteIdAliases = new Map<string, string>();
   private readonly windows = new Set<BrowserWindow>();
   private readonly senderGuard = new SenderGuard(() => [...this.windows].map((window) => window.webContents));
+  /** Each owned window's role, which decides the IPC channels it may use (audit B4). */
+  private readonly windowRoles = new WeakMap<Electron.WebContents, WindowRole | null>();
   private readonly recordingCoordinator = new RecordingCoordinator();
   private readonly logger: Logger;
   private readonly settings: SettingsService;
@@ -418,14 +424,13 @@ class DesktopMainRuntime {
       const allowed = ['whisperer:', 'data:', 'blob:', 'devtools:'].includes(new URL(details.url).protocol);
       callback({ cancel: !allowed });
     });
-    session.defaultSession.setPermissionCheckHandler((contents, permission, requestingOrigin) => {
-      return Boolean(
-        this.hub?.webContents === contents
-          && permission === 'media'
-          && requestingOrigin === 'whisperer://local'
-          && (this.connected() || !this.settings.get().onboardingCompleted),
-      );
-    });
+    session.defaultSession.setPermissionCheckHandler((contents, permission, requestingOrigin, details) => mediaCheckAllowed({
+      fromHub: Boolean(contents) && this.hub?.webContents === contents,
+      permission,
+      origin: requestingOrigin,
+      mediaType: 'mediaType' in details ? details.mediaType : undefined,
+      ready: this.connected() || !this.settings.get().onboardingCompleted,
+    }));
     session.defaultSession.setPermissionRequestHandler((contents, permission, callback, details) => {
       const ownedHub = this.hub?.webContents === contents;
       const mediaTypes = ('mediaTypes' in details ? details.mediaTypes : undefined) ?? [];
@@ -447,10 +452,13 @@ class DesktopMainRuntime {
         preload: join(__dirname, '..', 'preload', 'index.js'),
         sandbox: true,
         webSecurity: true,
+        // DevTools in an app holding Accessibility or input permissions is a control channel (audit B6).
+        devTools: !app.isPackaged,
       },
       ...options,
     });
     this.windows.add(window);
+    this.windowRoles.set(window.webContents, windowRoleForRoute(route));
     const contentsId = window.webContents.id;
     window.on('closed', () => {
       this.windows.delete(window);
@@ -1278,7 +1286,6 @@ class DesktopMainRuntime {
     this.handle(CHANNELS.overlay.startNotetaker, async (_payload, event) => this.startNotetakerFromOverlay(event));
     this.handle(CHANNELS.history.list, async () => this.history());
     this.handle(CHANNELS.history.delete, async ({ id }) => { this.store.deleteHistory(id); this.emit(CHANNELS.events.historyChanged, undefined); });
-    this.handle(CHANNELS.history.clear, async () => { this.store.clearHistory(); this.emit(CHANNELS.events.historyChanged, undefined); });
     this.handle(CHANNELS.history.copy, async ({ id }) => this.copyHistory(id));
     this.handle(CHANNELS.notes.list, async () => this.notes());
     this.handle(CHANNELS.notes.save, async (note) => this.saveNote(note));
@@ -1347,6 +1354,8 @@ class DesktopMainRuntime {
       return definitions;
     });
     this.handle(CHANNELS.transformations.start, async ({ definitionId }) => {
+      // No control uses this entry; acceptance drives the review flow through it (audit A19).
+      if (app.isPackaged) throw Object.assign(new Error('This control is not available.'), { code: 'FORBIDDEN' });
       const review = await this.transformCoordinator.start(definitionId);
       this.emit(CHANNELS.events.transformReview, review);
       return review;
@@ -1394,7 +1403,6 @@ class DesktopMainRuntime {
     this.handle(CHANNELS.window.openScratchpad, async ({ noteId }) => this.openScratchpad(noteId));
     this.handle(CHANNELS.clipboard.copy, async ({ text }) => { await clipboard.writeText(text); });
     this.handle(CHANNELS.diagnostics.export, async () => this.exportDiagnostics());
-    this.handle(CHANNELS.diagnostics.open, async () => { await shell.openPath(app.getPath('logs')); });
     this.handle(CHANNELS.updates.check, async () => this.updates.check());
     this.handle(CHANNELS.updates.open, async ({ target }) => this.openUpdate(target));
   }
@@ -1404,6 +1412,10 @@ class DesktopMainRuntime {
     ipcMain.handle(channel, async (event, payload) => {
       if (!event.senderFrame || !this.senderGuard.allows({ sender: event.sender, senderFrame: event.senderFrame })) {
         return { ok: false, error: { code: 'FORBIDDEN', message: 'This frame cannot use desktop controls.' } };
+      }
+      // Each window reaches only the controls it uses (audit B4).
+      if (!channelAllowed(this.windowRoles.get(event.sender), channel)) {
+        return { ok: false, error: { code: 'FORBIDDEN', message: 'This window cannot use that control.' } };
       }
       try {
         const parsed = IPC_RUNTIME_SPECS[channel].request.parse(payload);
@@ -2294,13 +2306,17 @@ function isUnauthorized(error: unknown): boolean {
   return Boolean(error && typeof error === 'object' && 'status' in error && (error as { status?: unknown }).status === 401);
 }
 
-if (process.env.WHISPERER_DESKTOP_DATA_DIR) {
-  mkdirSync(process.env.WHISPERER_DESKTOP_DATA_DIR, { recursive: true, mode: 0o700 });
-  app.setPath('userData', process.env.WHISPERER_DESKTOP_DATA_DIR);
+// A test or benchmark profile; anything but a plain absolute local folder is ignored (audit B8).
+const dataDirectory = dataDirectoryOverride(process.env.WHISPERER_DESKTOP_DATA_DIR, process.platform);
+if (dataDirectory) {
+  mkdirSync(dataDirectory, { recursive: true, mode: 0o700 });
+  app.setPath('userData', dataDirectory);
 }
 
 // Every session, including the API and update partitions, must not download spellchecker dictionaries.
 configureSpellCheckerForAllSessions(app, process.platform);
+// Navigation, redirects, pop-ups and webviews are denied for every web contents, owned windows included (audit B5, B6).
+installWebContentsGuard(app, { allowDevTools: !app.isPackaged });
 
 const hasSingleInstanceLock = app.requestSingleInstanceLock();
 if (!hasSingleInstanceLock) app.quit();

@@ -806,8 +806,6 @@ export interface DesktopApi {
     list(): Promise<HistoryEntry[]>
     /** Deletes one local transcription entry. */
     delete(id: string): Promise<void>
-    /** Deletes all local transcription entries. */
-    clear(): Promise<void>
     /** Copies an entry's display text to the operating-system clipboard. */
     copy(id: string): Promise<void>
   }
@@ -903,7 +901,10 @@ export interface DesktopApi {
     delete(id: string): Promise<void>
     /** Restores built-ins and removes custom definitions. */
     reset(): Promise<TransformDefinition[]>
-    /** Captures the current native selection before the hub takes focus. */
+    /**
+     * Captures the current native selection for a reviewed transform. Development builds only:
+     * acceptance drives the review flow through it, and packaged builds refuse it (audit A19).
+     */
     start(definitionId?: string): Promise<TransformReview>
     /** Generates an explicit non-native text preview for a document surface. */
     preview(input: TransformationInput): Promise<TransformationResult>
@@ -984,8 +985,6 @@ export interface DesktopApi {
   diagnostics: {
     /** Exports redacted diagnostics and returns the selected destination. */
     export(): Promise<DiagnosticsExport>
-    /** Opens the platform diagnostics location. */
-    open(): Promise<void>
   }
   /** Checks the public release feed and opens what it found in the default browser. */
   updates: {
