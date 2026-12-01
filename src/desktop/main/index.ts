@@ -72,6 +72,7 @@ import { applyRecordingPhaseReport } from './runtime/RecordingPhaseReport';
 import { TransformCoordinator } from './runtime/TransformCoordinator';
 import { channelAllowed, windowRoleForRoute, type WindowRole } from './runtime/ChannelAccess';
 import { dataDirectoryOverride } from './runtime/DataDirectory';
+import { mediaCheckAllowed } from './runtime/MediaPermission';
 import { SenderGuard } from './runtime/SenderGuard';
 import { installWebContentsGuard } from './runtime/WebContentsGuard';
 import { clampOverlayBounds, dockOverlayBounds, dockOverlayWindowBounds, nearestOverlayDockEdge, parseOverlayDockEdge, type OverlayBounds, type OverlayPosition } from './runtime/OverlayGeometry';
@@ -423,14 +424,13 @@ class DesktopMainRuntime {
       const allowed = ['whisperer:', 'data:', 'blob:', 'devtools:'].includes(new URL(details.url).protocol);
       callback({ cancel: !allowed });
     });
-    session.defaultSession.setPermissionCheckHandler((contents, permission, requestingOrigin) => {
-      return Boolean(
-        this.hub?.webContents === contents
-          && permission === 'media'
-          && requestingOrigin === 'whisperer://local'
-          && (this.connected() || !this.settings.get().onboardingCompleted),
-      );
-    });
+    session.defaultSession.setPermissionCheckHandler((contents, permission, requestingOrigin, details) => mediaCheckAllowed({
+      fromHub: Boolean(contents) && this.hub?.webContents === contents,
+      permission,
+      origin: requestingOrigin,
+      mediaType: 'mediaType' in details ? details.mediaType : undefined,
+      ready: this.connected() || !this.settings.get().onboardingCompleted,
+    }));
     session.defaultSession.setPermissionRequestHandler((contents, permission, callback, details) => {
       const ownedHub = this.hub?.webContents === contents;
       const mediaTypes = ('mediaTypes' in details ? details.mediaTypes : undefined) ?? [];
