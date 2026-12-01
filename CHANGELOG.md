@@ -33,7 +33,7 @@ All notable changes to Whisperer are recorded here. The format follows [Keep a C
 
 ### Dependencies
 
-- Electron 45.5.0, Vite 8, electron-vite 6 and the other npm development updates; TypeScript stays at 6.0.3 and `@types/node` follows Electron's Node 24. Python updates to authlib, pydantic-ai-slim, fastmcp-slim, pytest-asyncio, ruff, dnspython and opentelemetry-api. Pillow 13, brotli 1.2.1 and CairoSVG 2.9.1 for the brand generators.
+- Electron 45.5.0, Vite 8, electron-vite 6 and the other npm development updates; TypeScript stays at 6.0.3 and `@types/node` follows Electron's Node 24. Python updates to authlib, pydantic-ai-slim, fastmcp-slim, pytest-asyncio, ruff, dnspython and opentelemetry-api. Pillow 13, brotli 1.2.1 and CairoSVG 2.9.1 for the brand generators. brotli 1.2.1 and CairoSVG 2.9.1 fix a critical and a high advisory in those generators. npm overrides move cross-spawn, js-yaml and minimatch in the build tooling to patched versions, so `npm audit` reports none (audit C14, C16).
 
 ## [0.2.0-beta.2] - 2026-11-12
 

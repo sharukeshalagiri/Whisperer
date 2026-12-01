@@ -85,16 +85,13 @@ The November 2026 audit's critical, high and medium findings are fixed, and so a
 - **E15** Not verified on macOS: unsigned upgrades may lose access to the keychain entry, and the saved session would then be dropped.
 - **F1** Not verified: X11 key events use `xdotool key --window` (synthetic events). Tk and Chromium accept them; GTK applications are untested.
 
-### API
-
-- **C14, C16** Development dependencies with advisories: js-yaml, undici and @hey-api packages in code generation and build tooling. None of them ships in the app. (pytest is now 9.2.)
 
 ## Dependency updates held back
 
 Dependabot pull requests that were closed rather than merged, and why.
 
 - **TypeScript 7 (#2, #30):** typescript-eslint 8.73 supports TypeScript below 6.1 only (`npm ci` fails with ERESOLVE), so TypeScript stays at 6.0.3. Electron 45, Vite 8 and electron-vite 6 from the same group are merged. `@types/node` follows the Node that Electron runs (24), not the newest major.
-- **cryptography 50 for Intel macOS (#10):** cryptography 49 and later publish no Intel macOS wheel, and Local mode installs with `--no-build`, so the Intel macOS pin stays at `cryptography<49`. Other platforms already use cryptography 50. Revisit when an Intel macOS wheel is published or Intel Macs are no longer supported.
+- **cryptography 50 for Intel macOS (#10):** cryptography 49 and later publish no Intel macOS wheel, and Local mode installs with `--no-build`, so the Intel macOS pin stays at `cryptography<49`. Other platforms use cryptography 50. Three Dependabot alerts (X.509 path building and name constraints, PKCS#7 decryption) therefore stay open for that one build; Whisperer verifies TLS through Python's `ssl` module and uses neither the X.509 verifier nor PKCS#7, so they do not reach it. Revisit when an Intel macOS wheel is published or Intel Macs are no longer supported.
 
 ## Planned
 
