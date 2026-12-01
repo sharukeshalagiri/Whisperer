@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { execFile } from 'node:child_process';
 import { appendFileSync, copyFileSync, createReadStream, existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
+import { readFile } from 'node:fs/promises';
 import { Readable } from 'node:stream';
 import { release } from 'node:os';
 import { basename, extname, isAbsolute, join, relative } from 'node:path';
@@ -222,6 +223,7 @@ class DesktopMainRuntime {
         writeSentinel: (id) => clipboard.write([new ClipboardItem({ 'web application/x-whisperer-sentinel': id })]),
       },
       environment: process.env,
+      readTextFile: (path) => readFile(path, 'utf8'),
       execute: async (file, args, options) => {
         const result = await execFileAsync(file, [...args], options);
         return { stdout: result.stdout };
@@ -1573,7 +1575,8 @@ class DesktopMainRuntime {
       // Without a paste, the clipboard is how the dictation reaches the user.
       if (!pasted) await clipboard.writeText(text);
       const entry: HistoryEntry = {
-        appName: null, createdAt: new Date().toISOString(),
+        // Only the app's name, captured with the paste target; never a window title (audit A7).
+        appName: this.captureTarget?.appName ?? null, createdAt: new Date().toISOString(),
         dictionaryReplacements: 'dictionaryReplacements' in result && typeof result.dictionaryReplacements === 'number' ? result.dictionaryReplacements : 0,
         durationMs: submission.durationMs, id: randomUUID(), language: this.settings.get().language || 'en', pasted, rawText, status: 'completed', text,
       };
@@ -1585,6 +1588,7 @@ class DesktopMainRuntime {
           id: entry.id, createdAt: entry.createdAt, durationMs: entry.durationMs,
           outputWords: wordCount(text), correctedWords: correctedWordCount(rawText, text),
           dictionaryReplacements: entry.dictionaryReplacements,
+          ...(entry.appName ? { appName: entry.appName } : {}),
           timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC',
         }),
       });
