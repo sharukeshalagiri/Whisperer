@@ -21,7 +21,6 @@ export function SnippetsScreen(): React.JSX.Element {
   const { error: loadError, isLoading, items, reload, setItems } = useContentList(listSnippets)
   const [form, setForm] = useState<SnippetForm | undefined>()
   const [query, setQuery] = useState('')
-  const [scope, setScope] = useState<'all' | 'personal'>('all')
   const [searchOpen, setSearchOpen] = useState(false)
   const [sortOrder, setSortOrder] = useState<SortOrder>('recent')
   const [error, setError] = useState<string | undefined>()
@@ -93,9 +92,8 @@ export function SnippetsScreen(): React.JSX.Element {
         </button>
       </header>
       <section className="ui-snippets__workspace" aria-label="Saved snippets">
-        <div className="ui-tabs" role="tablist" aria-label="Snippet scope">
-          <button className={scope === 'all' ? 'is-active' : ''} role="tab" type="button" aria-selected={scope === 'all'} onClick={() => setScope('all')}>All</button>
-          <button className={scope === 'personal' ? 'is-active' : ''} role="tab" type="button" aria-selected={scope === 'personal'} onClick={() => setScope('personal')}>Personal</button>
+        {/* Every entry is your own, so there are no All/Personal tabs to filter (audit A17). */}
+        <div className="ui-tabs" role="toolbar" aria-label="Snippet tools">
           <div className="ui-tabs__actions">
             {searchOpen ? <label className="ui-tabs__search" htmlFor="snippet-search">
               <Search aria-hidden="true" size={16} />
