@@ -163,7 +163,7 @@ sequenceDiagram
 
 With the language model off or not set up, polish returns the dictated text unchanged. Transformations and note summaries return 409 `Language model is off.`, a finished meeting queues no summary, and regenerating one returns 409 `Language model is off.`; transcripts are unaffected. Dictation returns 503 while the speech model is missing and 415 for undecodable audio.
 
-**On-device speech models.** Only catalog entries can be installed. Each one pins a Hugging Face commit, an onnx-asr model family and the size and SHA-256 of every file onnx-asr loads. Nothing downloads at startup. Downloads run only from an explicit request, are checked while streaming, are staged privately and are renamed into place only after every file matches. Each load re-hashes the files, and onnx-asr reads a local directory without network access. ONNX Runtime uses the CPU execution provider.
+**On-device speech models.** Only catalog entries can be installed. Each one pins a Hugging Face commit, an onnx-asr model family and the size and SHA-256 of every file onnx-asr loads. Nothing downloads at startup. Downloads run only from an explicit request, are checked while streaming, are staged privately and are renamed into place only after every file matches. An interrupted or cancelled download keeps what arrived and the next attempt continues each file with an HTTP Range request; a file that fails its size or digest check is deleted rather than resumed. Each load re-hashes the files, and onnx-asr reads a local directory without network access. ONNX Runtime uses the CPU execution provider.
 
 | Catalog id | Family | Download | Languages | License |
 | --- | --- | --- | --- | --- |
