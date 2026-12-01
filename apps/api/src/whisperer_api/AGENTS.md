@@ -16,6 +16,9 @@ Load `onnx_asr`, `onnxruntime`, `numpy` and `av` lazily, so a remote deployment 
 - `sync.py` is the only code that copies one user's data between servers. Merge by stable id (dictionary by phrase), let the newer `updatedAt` win, never take over a record another user owns, leave meetings with transcription or summary work in progress alone, and never move audio. Every delete of a synced record calls `record_tombstone`, so a later sync does not bring it back. Dictionary tombstones keep only the phrase's hash (`dictionary_tombstone_key`), and tombstones older than `TOMBSTONE_DAYS` are pruned when a snapshot is exported.
 - Meeting AI calls in `meeting_ai.py` send one model request each with no tools, message history, retries or instrumentation, carry the complete escaped input, cap output tokens, and reject empty or oversized output instead of shortening it.
 
+- Every response passes through `SecurityHeadersMiddleware` (nosniff, no-store, HSTS over HTTPS). Audio uploads to `/v1/transcriptions` must match their declared format's signature (`audio_bytes_match`), not just an `audio/*` type. The database engine hides SQL parameters, and the container runs uvicorn without an access log.
+- Model downloads resume only from the revision-named partial folder, and only after a network failure or cancellation; a file that fails its pinned size or SHA-256 is deleted, never resumed.
+
 ## Learnings
 
 - On Windows, a thread blocked in a synchronous read of the stdin pipe stalls every other thread that loads a native extension (numpy, onnxruntime, PyAV), so the speech model never finished loading. The parent watch in `local_runtime.py` polls the pipe with `PeekNamedPipe` there; never add another blocking read of stdin to the on-device profile.
