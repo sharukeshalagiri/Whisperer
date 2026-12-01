@@ -24,6 +24,8 @@ export interface WindowsTarget {
   readonly platform: 'win32';
   readonly hwnd: string;
   readonly processId: string;
+  /** The owning application's display name, when the OS reports one. Never a window title. */
+  readonly appName?: string;
 }
 
 /** A focused macOS application window captured before recording begins. */
@@ -31,6 +33,8 @@ export interface MacTarget {
   readonly platform: 'darwin';
   readonly bundleId: string;
   readonly processId: string;
+  /** The frontmost application's name, when the OS reports one. Never a window title. */
+  readonly appName?: string;
 }
 
 /** A focused X11 window captured before recording begins. */
@@ -38,6 +42,8 @@ export interface LinuxTarget {
   readonly platform: 'linux';
   readonly windowId: string;
   readonly processId: string;
+  /** The owning process's command name, when readable. Never a window title. */
+  readonly appName?: string;
 }
 
 /** An identity used solely to prevent insertion into a changed foreground target. */
@@ -127,14 +133,16 @@ export interface PlatformServiceDependencies {
   readonly bundleId?: string;
   /** Native hold trigger composed by the main process, when packaging provides it. */
   readonly holdShortcut?: HoldShortcutAdapter;
+  /** Reads a small text file; used for `/proc/<pid>/comm` on Linux. Without it, no app name. */
+  readonly readTextFile?: (path: string) => Promise<string>;
 }
 
-const WINDOWS_CAPTURE = "$ErrorActionPreference = 'Stop'; Add-Type -TypeDefinition 'using System; using System.Runtime.InteropServices; public static class WhispererForeground { [DllImport(\"user32.dll\")] public static extern IntPtr GetForegroundWindow(); [DllImport(\"user32.dll\")] public static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint processId); }'; $window = [WhispererForeground]::GetForegroundWindow(); [uint32]$ownerProcessId = 0; [void][WhispererForeground]::GetWindowThreadProcessId($window, [ref]$ownerProcessId); Write-Output $window.ToInt64(); Write-Output $ownerProcessId";
+const WINDOWS_CAPTURE = "$ErrorActionPreference = 'Stop'; Add-Type -TypeDefinition 'using System; using System.Runtime.InteropServices; public static class WhispererForeground { [DllImport(\"user32.dll\")] public static extern IntPtr GetForegroundWindow(); [DllImport(\"user32.dll\")] public static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint processId); }'; $window = [WhispererForeground]::GetForegroundWindow(); [uint32]$ownerProcessId = 0; [void][WhispererForeground]::GetWindowThreadProcessId($window, [ref]$ownerProcessId); Write-Output $window.ToInt64(); Write-Output $ownerProcessId; $appName = ''; try { $owner = Get-Process -Id $ownerProcessId -ErrorAction Stop; $appName = $owner.ProcessName; $description = $owner.MainModule.FileVersionInfo.FileDescription; if ($description) { $appName = $description } } catch { }; Write-Output $appName";
 const WINDOWS_PASTE = "$ErrorActionPreference = 'Stop'; $expectedWindow = $env:WHISPERER_TARGET_HWND; $expectedProcessId = $env:WHISPERER_TARGET_PID; Add-Type -TypeDefinition 'using System; using System.Runtime.InteropServices; public static class WhispererPaste { [DllImport(\"user32.dll\")] public static extern IntPtr GetForegroundWindow(); [DllImport(\"user32.dll\")] public static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint processId); }'; $window = [WhispererPaste]::GetForegroundWindow(); [uint32]$ownerProcessId = 0; [void][WhispererPaste]::GetWindowThreadProcessId($window, [ref]$ownerProcessId); if ($window.ToInt64().ToString() -eq $expectedWindow -and $ownerProcessId.ToString() -eq $expectedProcessId) { Add-Type -AssemblyName System.Windows.Forms; [System.Windows.Forms.SendKeys]::SendWait('^v'); Write-Output 'sent' }";
 const WINDOWS_COPY = "$ErrorActionPreference = 'Stop'; $expectedWindow = $env:WHISPERER_TARGET_HWND; $expectedProcessId = $env:WHISPERER_TARGET_PID; Add-Type -TypeDefinition 'using System; using System.Runtime.InteropServices; public static class WhispererCopy { [DllImport(\"user32.dll\")] public static extern IntPtr GetForegroundWindow(); [DllImport(\"user32.dll\")] public static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint processId); }'; $window = [WhispererCopy]::GetForegroundWindow(); [uint32]$ownerProcessId = 0; [void][WhispererCopy]::GetWindowThreadProcessId($window, [ref]$ownerProcessId); if ($window.ToInt64().ToString() -eq $expectedWindow -and $ownerProcessId.ToString() -eq $expectedProcessId) { Add-Type -AssemblyName System.Windows.Forms; [System.Windows.Forms.SendKeys]::SendWait('^c'); Write-Output 'sent' }";
 const WINDOWS_RESTORE = "$ErrorActionPreference = 'Stop'; Add-Type -TypeDefinition 'using System; using System.Runtime.InteropServices; public static class WhispererRestore { [DllImport(\"user32.dll\")] public static extern bool SetForegroundWindow(IntPtr hWnd); }'; if ([WhispererRestore]::SetForegroundWindow([IntPtr][int64]::Parse($env:WHISPERER_TARGET_HWND))) { Write-Output 'sent' }";
 // System Events windows expose no stable id, so the frontmost application process is the focus identity.
-const MAC_CAPTURE = 'tell application "System Events"\nset frontProcess to first application process whose frontmost is true\nreturn (bundle identifier of frontProcess) & linefeed & (unix id of frontProcess)\nend tell';
+const MAC_CAPTURE = 'tell application "System Events"\nset frontProcess to first application process whose frontmost is true\nreturn (bundle identifier of frontProcess) & linefeed & (unix id of frontProcess) & linefeed & (name of frontProcess)\nend tell';
 const MAC_PASTE = 'on run argv\ntell application "System Events"\nset frontProcess to first application process whose frontmost is true\nif bundle identifier of frontProcess is item 1 of argv and (unix id of frontProcess as text) is item 2 of argv then\nkeystroke "v" using command down\nreturn "sent"\nend if\nend tell\nreturn "focus-changed"\nend run';
 const MAC_COPY = 'on run argv\ntell application "System Events"\nset frontProcess to first application process whose frontmost is true\nif bundle identifier of frontProcess is item 1 of argv and (unix id of frontProcess as text) is item 2 of argv then\nkeystroke "c" using command down\nreturn "sent"\nend if\nend tell\nreturn "focus-changed"\nend run';
 const MAC_SELECT_ALL = 'on run argv\ntell application "System Events"\nset frontProcess to first application process whose frontmost is true\nif bundle identifier of frontProcess is item 1 of argv and (unix id of frontProcess as text) is item 2 of argv then\nkeystroke "a" using command down\nreturn "sent"\nend if\nend tell\nreturn "focus-changed"\nend run';
@@ -156,6 +164,23 @@ const FOCUS_CHANGED = 'The focused window changed before text could be inserted.
 /** Convert stdout produced by a fixed native command into nonempty trimmed lines. */
 function outputLines(stdout: string): string[] {
   return stdout.split(/\r?\n/).map(line => line.trim()).filter(Boolean);
+}
+
+/**
+ * Return a display-safe application label: control characters removed, whitespace collapsed,
+ * at most 100 characters; null when nothing is left.
+ */
+export function appLabel(raw: string | undefined): string | null {
+  // Control characters from a process name must never reach the UI or the metrics.
+  // eslint-disable-next-line no-control-regex
+  const label = (raw ?? '').replace(/[\u0000-\u001f\u007f]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 100).trim();
+  return label || null;
+}
+
+/** Attach a sanitized app name to a captured target, leaving it off when unknown. */
+function withAppName<T extends CaptureTarget>(target: T, raw: string | undefined): T {
+  const appName = appLabel(raw);
+  return appName ? { ...target, appName } : target;
 }
 
 /** Return whether a native identifier is a bounded decimal integer. */
@@ -695,8 +720,8 @@ export class PlatformService {
   /** Capture a Windows handle and owning process using a fixed PowerShell program. */
   private async captureWindowsTarget(): Promise<WindowsTarget | null> {
     const output = await this.dependencies.execute(this.powerShell(), ['-NoProfile', '-NonInteractive', '-Command', WINDOWS_CAPTURE], { timeout: 5000, shell: false, windowsHide: true });
-    const [hwnd, processId] = outputLines(output.stdout);
-    return hwnd && processId && isDecimal(hwnd) && isDecimal(processId) ? { platform: 'win32', hwnd, processId } : null;
+    const [hwnd, processId, name] = outputLines(output.stdout);
+    return hwnd && processId && isDecimal(hwnd) && isDecimal(processId) ? withAppName({ platform: 'win32', hwnd, processId }, name) : null;
   }
 
   /** Capture the frontmost macOS application bundle and process using a fixed AppleScript. */
@@ -710,9 +735,9 @@ export class PlatformService {
       if (String((error as { stderr?: unknown })?.stderr ?? error).includes('-1743')) this.automationGranted = false;
       throw error;
     }
-    const [bundleId, processId] = outputLines(output.stdout);
+    const [bundleId, processId, name] = outputLines(output.stdout);
     return bundleId && processId && isBundleId(bundleId) && isDecimal(processId)
-      ? { platform: 'darwin', bundleId, processId }
+      ? withAppName({ platform: 'darwin', bundleId, processId }, name)
       : null;
   }
 
@@ -725,7 +750,10 @@ export class PlatformService {
     if (!windowId || !isDecimal(windowId)) return null;
     const process = await this.dependencies.execute('xdotool', ['getwindowpid', windowId], { timeout: 2000, shell: false });
     const processId = outputLines(process.stdout)[0];
-    return processId && isDecimal(processId) ? { platform: 'linux', windowId, processId } : null;
+    if (!processId || !isDecimal(processId)) return null;
+    let name: string | undefined;
+    try { name = await this.dependencies.readTextFile?.(`/proc/${processId}/comm`); } catch { /* The process may already be gone. */ }
+    return withAppName({ platform: 'linux', windowId, processId }, name);
   }
 
   /** Check focus before replacing the clipboard, so cancelled or stale actions leave it unchanged. */

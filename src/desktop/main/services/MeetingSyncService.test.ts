@@ -35,8 +35,9 @@ function fixture() {
     patchMeetingTranscript: vi.fn(async () => remote),
     patchMeetingSummary: vi.fn(async () => remote),
     putDictationMetric: vi.fn(async () => undefined),
+    deleteMeeting: vi.fn(async () => undefined),
   };
-  const service = new MeetingSyncService(api, store, () => new Uint8Array([1]), () => scope);
+  const service = new MeetingSyncService(api, store, async () => new Blob([new Uint8Array([1])]), () => scope);
   return { store, service, api, changeScope: () => { scope = 'b'; store.setScope(ownerB); } };
 }
 
@@ -128,7 +129,7 @@ describe('MeetingSyncService', () => {
 
   test('treats missing segment audio as permanent', async () => {
     const { store, api } = fixture();
-    const service = new MeetingSyncService(api, store, () => null, () => 'a');
+    const service = new MeetingSyncService(api, store, async () => null, () => 'a');
     queueSegmentAndMetric(store, service);
     await service.sync();
     expect(api.uploadMeetingSegment).not.toHaveBeenCalled();
@@ -155,7 +156,7 @@ describe('server deletions', () => {
   test('drop a synced meeting from the local cache, with its audio', async () => {
     const { store, api } = fixture();
     const removed: string[] = [];
-    const service = new MeetingSyncService(api, store, () => new Uint8Array([1]), () => 'a', (path) => removed.push(path));
+    const service = new MeetingSyncService(api, store, async () => new Blob([new Uint8Array([1])]), () => 'a', (path) => removed.push(path));
     store.saveMeeting({ id: 'gone', title: 'Deleted elsewhere', createdAt: 1, durationMs: 0, transcript: 'private words', summary: '', status: 'complete', syncState: 'synced' });
     store.saveMeeting({ id: 'draft', title: 'Not uploaded yet', createdAt: 2, durationMs: 0, transcript: '', summary: '', status: 'complete', syncState: 'pending' });
     await service.sync();
@@ -170,6 +171,55 @@ describe('server deletions', () => {
     store.saveMeeting({ id: 'kept', title: 'Cached', createdAt: 1, durationMs: 0, transcript: 't', summary: '', status: 'complete', syncState: 'synced' });
     await service.sync();
     expect(store.getMeeting('kept')).not.toBeNull();
+  });
+});
+
+
+describe('segment audio', () => {
+  test('hands the upload the file-backed blob as read, without copying it into memory (audit E12)', async () => {
+    const { store, api } = fixture();
+    const audio = new Blob([new Uint8Array([7, 8, 9])], { type: 'audio/webm' });
+    const read = vi.fn(async () => audio);
+    const service = new MeetingSyncService(api, store, read, () => 'a');
+    queueSegmentAndMetric(store, service);
+    await service.sync();
+    expect(read).toHaveBeenCalledTimes(1);
+    expect(api.uploadMeetingSegment).toHaveBeenCalledWith(expect.objectContaining({ audio }));
+  });
+});
+
+describe('offline deletion', () => {
+  test('a queued delete reaches the server on the next sync, before the listing, and the meeting never comes back', async () => {
+    const { store, service, api } = fixture();
+    service.queueDelete('meeting');
+    api.deleteMeeting.mockRejectedValueOnce(new Error('fetch failed'));
+    await service.sync();
+    expect(api.listMeetings).not.toHaveBeenCalled();
+    expect(store.getMeeting('meeting')).toBeNull();
+    expect(store.listOutbox()).toHaveLength(1);
+
+    await service.sync();
+    expect(api.deleteMeeting).toHaveBeenLastCalledWith('meeting');
+    expect(store.listOutbox()).toHaveLength(0);
+    // The server answered the listing before it applied the delete elsewhere; still not cached again.
+    expect(store.getMeeting('meeting')).toBeNull();
+  });
+
+  test('a delete the server already applied (404) counts as delivered', async () => {
+    const { store, service, api } = fixture();
+    api.listMeetings.mockResolvedValue([]);
+    service.queueDelete('meeting');
+    api.deleteMeeting.mockRejectedValueOnce(new ApiError('Not found', 404));
+    await service.sync();
+    expect(store.listOutbox()).toHaveLength(0);
+  });
+
+  test('a response for a meeting with a queued delete is not cached', async () => {
+    const { store, service, api } = fixture();
+    api.deleteMeeting.mockRejectedValue(new Error('fetch failed'));
+    service.queueDelete('meeting');
+    await service.refresh('meeting');
+    expect(store.getMeeting('meeting')).toBeNull();
   });
 });
 

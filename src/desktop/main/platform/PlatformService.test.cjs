@@ -611,3 +611,55 @@ test('starts Windows PowerShell by its System32 path, never through PATH', () =>
     assert.equal(windowsPowerShellPath({ SystemRoot: unsafe }), 'C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe', unsafe);
   }
 });
+
+test('captures the Windows app name with the target, and still focuses by handle and process only', async () => {
+  const { PlatformService } = loadPlatformService();
+  let calls = 0;
+  const service = new PlatformService(createDependencies({
+    execute: async () => ({ stdout: calls++ === 0 ? '100\n200\nVisual Studio Code\n' : '100\n200\n' }),
+  }));
+  assert.deepEqual(await service.captureTarget(), { platform: 'win32', hwnd: '100', processId: '200', appName: 'Visual Studio Code' });
+  // A capture without a name (older output, or a process it could not read) is the same target.
+  assert.deepEqual(await service.captureTarget(), { platform: 'win32', hwnd: '100', processId: '200' });
+});
+
+test('captures the macOS app name from the frontmost process', async () => {
+  const { PlatformService } = loadPlatformService();
+  const service = new PlatformService(createDependencies({
+    platform: 'darwin',
+    execute: async () => ({ stdout: 'com.microsoft.VSCode\n4242\nCode\n' }),
+  }));
+  assert.deepEqual(await service.captureTarget(), { platform: 'darwin', bundleId: 'com.microsoft.VSCode', processId: '4242', appName: 'Code' });
+});
+
+test('reads the X11 app name from /proc and tolerates a vanished process', async () => {
+  const { PlatformService } = loadPlatformService();
+  const reads = [];
+  const execute = async (file, args) => {
+    if (args[0] === '--version') return { stdout: 'xdotool version 3' };
+    if (args[0] === 'getwindowfocus') return { stdout: '777\n' };
+    return { stdout: '31337\n' };
+  };
+  const named = new PlatformService(createDependencies({
+    platform: 'linux', environment: { XDG_SESSION_TYPE: 'x11' }, execute,
+    readTextFile: async (path) => { reads.push(path); return 'gnome-text-edit\n'; },
+  }));
+  assert.deepEqual(await named.captureTarget(), { platform: 'linux', windowId: '777', processId: '31337', appName: 'gnome-text-edit' });
+  assert.deepEqual(reads, ['/proc/31337/comm']);
+
+  const vanished = new PlatformService(createDependencies({
+    platform: 'linux', environment: { XDG_SESSION_TYPE: 'x11' }, execute,
+    readTextFile: async () => { throw new Error('ENOENT'); },
+  }));
+  assert.deepEqual(await vanished.captureTarget(), { platform: 'linux', windowId: '777', processId: '31337' });
+});
+
+test('keeps app labels display-safe', () => {
+  const { appLabel } = loadPlatformService();
+  assert.equal(appLabel('  Google\tChrome \n'), 'Google Chrome');
+  assert.equal(appLabel('evil\u0000\u001bname'), 'evil name');
+  assert.equal(appLabel('x'.repeat(300)).length, 100);
+  assert.equal(appLabel(''), null);
+  assert.equal(appLabel(undefined), null);
+  assert.equal(appLabel(' \n\t '), null);
+});

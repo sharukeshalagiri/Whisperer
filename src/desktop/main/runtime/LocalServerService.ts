@@ -218,7 +218,14 @@ export class LocalServerService {
     const instanceId = randomUUID();
     const token = randomBytes(32).toString('base64url');
     const secrets = this.options.secrets();
-    const config = this.writeConfig(instanceId);
+    let config: string;
+    try {
+      config = this.writeConfig(instanceId);
+    } catch (error) {
+      // A failed write must surface as a failure, not leave an earlier status (and port) in place (audit E13).
+      this.update({ state: 'failed', stage: 'launch', message: `The on-device server's launch settings could not be written: ${this.clean(error instanceof Error ? error.message : 'unknown error', 200)}`, port: null, progress: null, canRetry: true });
+      return Promise.resolve();
+    }
     this.update({ state: 'starting', stage: 'launch', message: 'Starting the on-device server…', port: null, progress: null, canRetry: false });
     let child: LocalChild;
     try {
@@ -388,6 +395,8 @@ export class LocalServerService {
     if (wasReady && this.restarts < (this.options.maxRestarts ?? 2)) {
       this.restarts += 1;
       this.appendLog(`The on-device server stopped (code ${code ?? 'none'}); restarting (${this.restarts} of ${this.options.maxRestarts ?? 2}).`);
+      // The old port is gone with the process; never keep reporting it while the restart waits (audit E13).
+      this.update({ state: 'starting', stage: 'launch', message: 'Restarting the on-device server…', port: null, progress: null, canRetry: false });
       launch.settle(false);
       // Back off between automatic restarts: 1 s, then 2 s, … within the budget.
       const delayMs = (this.options.restartDelayMs ?? 1000) * 2 ** (this.restarts - 1);

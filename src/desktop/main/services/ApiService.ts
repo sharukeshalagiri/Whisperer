@@ -131,14 +131,22 @@ export class ApiService {
   }
 
   /** Revoke server credentials best effort and always erase local credentials. Args: none. Returns: nothing. Raises: network failure after local cleanup. */
-  async signOut(): Promise<void> {
+  async signOut(): Promise<{ revoked: boolean }> {
     const session = this.options.settings.getSession();
     const host = this.options.settings.get().apiHost;
     this.epoch += 1;
     this.cancelLogin();
     this.options.settings.setSession(null);
     this.options.onSignOut();
-    if (session && host) await this.execute<null>(host, session.accessToken, (client) => operations.logoutApplicationSession({ client }));
+    if (!session || !host) return { revoked: true };
+    // Local credentials are already gone; telling the server is best effort, so an unreachable
+    // server never turns a completed sign-out into an error (audit A14).
+    try {
+      await this.execute<null>(host, session.accessToken, (client) => operations.logoutApplicationSession({ client }));
+      return { revoked: true };
+    } catch {
+      return { revoked: false };
+    }
   }
 
   /** Updates only profile fields supported by the connected server. */
@@ -252,8 +260,9 @@ export class ApiService {
   }
 
   /** Uploads an immutable separately captured segment to its existing meeting. */
-  async uploadMeetingSegment(input: { meetingId: string; segmentId: string; audio: Uint8Array; filename: string; contentType: string; durationMs: number; language: string }): Promise<ApiMeeting> {
-    const file = new File([Uint8Array.from(input.audio)], input.filename, { type: input.contentType });
+  async uploadMeetingSegment(input: { meetingId: string; segmentId: string; audio: Blob; filename: string; contentType: string; durationMs: number; language: string }): Promise<ApiMeeting> {
+    // The blob may be backed by the file on disk; wrapping it does not copy the audio (audit E12).
+    const file = new File([input.audio], input.filename, { type: input.contentType });
     await this.authorized((client) => operations.uploadMeetingSegment({
       client,
       path: { meeting_id: input.meetingId, segment_id: input.segmentId },
