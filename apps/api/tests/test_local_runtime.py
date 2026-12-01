@@ -200,7 +200,8 @@ def test_health_reports_instance_and_challenge_proves_token(
         .decode()
     )
     assert response.json() == {"hmac": expected}
-    assert client.post("/v1/local/challenge", json={"nonce": "x"}).status_code == 422
+    response = client.post("/v1/local/challenge", json={"nonce": "x"})
+    assert response.status_code == 422
 
 
 def test_every_resource_requires_the_boot_token(
@@ -228,10 +229,12 @@ def test_remote_sign_in_routes_are_absent(
         == 404
     )
     assert client.get("/auth/callback", params={"code": "c", "state": "s"}).status_code == 404
-    assert client.post("/auth/approve", data={"approval": "x"}).status_code == 404
+    response = client.post("/auth/approve", data={"approval": "x"})
+    assert response.status_code == 404
     assert client.get("/device/poll", params={"device_code": code}).status_code == 404
     assert client.get("/device/stream", params={"device_code": code}).status_code == 404
-    assert client.post("/v1/auth/refresh", json={"refreshToken": "x"}).status_code == 404
+    response = client.post("/v1/auth/refresh", json={"refreshToken": "x"})
+    assert response.status_code == 404
 
 
 def test_foreign_host_and_browser_origin_are_refused(
@@ -442,9 +445,11 @@ def test_remote_profile_is_unchanged(tmp_path: Path) -> None:
             "version": 1,
         }
         assert client.get("/v1/me", headers=_auth()).status_code == 401
-        assert client.post("/v1/local/challenge", json={"nonce": "a" * 22}).status_code == 404
+        response = client.post("/v1/local/challenge", json={"nonce": "a" * 22})
+        assert response.status_code == 404
         assert client.get("/v1/inference/status", headers=_auth()).status_code == 404
-        assert client.delete("/v1/local/data", headers=_auth()).status_code == 404
+        response = client.delete("/v1/local/data", headers=_auth())
+        assert response.status_code == 404
 
 
 def test_delete_local_data_erases_every_owned_resource_and_audio(
@@ -501,8 +506,11 @@ def test_delete_local_data_erases_every_owned_resource_and_audio(
     assert any(path.is_file() for path in audio_root.rglob("*"))
     before = client.get("/v1/me", headers=_auth()).json()["user"]["id"]
 
-    assert client.delete("/v1/local/data").status_code == 401
-    assert client.delete("/v1/local/data", headers=_auth()).status_code == 204
+    response = client.delete("/v1/local/data")
+
+    assert response.status_code == 401
+    response = client.delete("/v1/local/data", headers=_auth())
+    assert response.status_code == 204
 
     assert not any(path.is_file() for path in audio_root.rglob("*"))
     assert audio_root.is_dir()
@@ -515,7 +523,8 @@ def test_delete_local_data_erases_every_owned_resource_and_audio(
     assert client.get("/v1/me", headers=_auth()).json()["user"]["id"] != before
     database = (data / "api.sqlite3").read_bytes()
     assert b"hello teh world" not in database and b"hello the world" not in database
-    assert client.delete("/v1/local/data", headers=_auth()).status_code == 204
+    response = client.delete("/v1/local/data", headers=_auth())
+    assert response.status_code == 204
 
 
 def _read_event(process: subprocess.Popen[bytes], deadline: float) -> dict[str, Any]:
@@ -862,7 +871,8 @@ def test_concurrent_first_requests_after_erase_share_one_device_user(
     """
     client, _, _, _ = local
     assert client.get("/v1/me", headers=_auth()).status_code == 200
-    assert client.delete("/v1/local/data", headers=_auth()).status_code == 204
+    response = client.delete("/v1/local/data", headers=_auth())
+    assert response.status_code == 204
     paths = [
         "/v1/dictionary",
         "/v1/notes",

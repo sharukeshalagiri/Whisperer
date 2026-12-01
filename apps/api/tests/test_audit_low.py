@@ -198,7 +198,8 @@ def test_deleting_an_account_compacts_the_database(
     client, dependencies, owner, _ = two_users
     calls: list[str] = []
     monkeypatch.setattr(dependencies.database, "compact", lambda: calls.append("compact"))
-    assert client.delete("/v1/me", headers=owner).status_code == 204
+    deleted = client.delete("/v1/me", headers=owner)
+    assert deleted.status_code == 204
     assert calls == ["compact"]
 
 
@@ -265,7 +266,8 @@ def test_dictionary_tombstones_keep_no_phrase_and_old_ones_are_pruned(
     entry = client.post(
         "/v1/dictionary", headers=owner, json={"phrase": "secret project", "replacement": "X"}
     ).json()
-    assert client.delete(f"/v1/dictionary/{entry['id']}", headers=owner).status_code == 204
+    removed = client.delete(f"/v1/dictionary/{entry['id']}", headers=owner)
+    assert removed.status_code == 204
     deletions = client.get("/v1/sync", headers=owner).json()["deletions"]
     assert [item["key"] for item in deletions] == [dictionary_tombstone_key("secret project")]
     assert "secret project" not in str(deletions)
@@ -279,7 +281,8 @@ def test_dictionary_tombstones_keep_no_phrase_and_old_ones_are_pruned(
     snapshot["deletions"] = [
         {"kind": "dictionary", "key": "acme", "deletedAt": "2099-01-01T00:00:00Z"}
     ]
-    assert client.post("/v1/sync", headers=owner, json=snapshot).status_code == 200
+    response = client.post("/v1/sync", headers=owner, json=snapshot)
+    assert response.status_code == 200
     listed = client.get("/v1/dictionary", headers=owner).json()["items"]
     assert all(item["id"] != kept["id"] for item in listed)
 
