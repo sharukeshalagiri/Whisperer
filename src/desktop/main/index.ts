@@ -1188,7 +1188,14 @@ class DesktopMainRuntime {
     }
     this.erasingLocalData = true;
     try {
-      // The server holds most of the data, so nothing local is removed unless it succeeds.
+      // The server holds most of the data, so nothing local is removed unless it succeeds. A stopped
+      // server is started first (an installed runtime only; nothing downloads) (audit D10).
+      if (!this.localServer.connection()) {
+        await this.localServer.start().catch((error) => this.logger.warn(`On-device server start for erase failed: ${safeMessage(error)}`));
+        if (!this.localServer.connection()) {
+          throw Object.assign(new Error('The on-device server could not start, so nothing was deleted. Finish setting it up in Settings › Inference, then try again.'), { code: 'LOCAL_SERVER_UNAVAILABLE' });
+        }
+      }
       await this.localRequest('/v1/local/data', { method: 'DELETE' }, 60_000);
       // Late sync results and uploads for the erased scope must never write back.
       this.meetingScopeEpoch += 1;
