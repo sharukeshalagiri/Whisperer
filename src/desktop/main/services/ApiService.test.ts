@@ -259,7 +259,8 @@ describe('ApiService', () => {
       settings: serviceSettings,
     });
 
-    await expect(service.signOut()).rejects.toThrow('offline');
+    // Offline sign-out completes locally; it only reports that the server did not revoke the session (audit A14).
+    await expect(service.signOut()).resolves.toEqual({ revoked: false });
     expect(serviceSettings.get()).toMatchObject({ apiHost: null, authenticated: false });
     expect(signOuts).toBe(1);
   });

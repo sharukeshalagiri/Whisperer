@@ -1226,7 +1226,9 @@ class DesktopMainRuntime {
     this.handle(CHANNELS.auth.signOut, async () => {
       // In on-device mode this only forgets a retained remote session; device data stays.
       if (this.deviceMode()) { await this.api.signOut().catch(() => undefined); this.publishState(); return this.authState(); }
-      await this.api.signOut(); this.clearSession(); return this.authState();
+      const { revoked } = await this.api.signOut();
+      if (!revoked) this.logger.warn('Signed out on this device; the server could not be reached to end the session, which expires on its own.');
+      this.clearSession(); return this.authState();
     });
     this.handle(CHANNELS.settings.update, async (partial) => this.updateSettings(partial));
     this.handle(CHANNELS.settings.setConnectionMode, async ({ mode }) => this.setConnectionMode(mode));

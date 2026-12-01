@@ -131,14 +131,22 @@ export class ApiService {
   }
 
   /** Revoke server credentials best effort and always erase local credentials. Args: none. Returns: nothing. Raises: network failure after local cleanup. */
-  async signOut(): Promise<void> {
+  async signOut(): Promise<{ revoked: boolean }> {
     const session = this.options.settings.getSession();
     const host = this.options.settings.get().apiHost;
     this.epoch += 1;
     this.cancelLogin();
     this.options.settings.setSession(null);
     this.options.onSignOut();
-    if (session && host) await this.execute<null>(host, session.accessToken, (client) => operations.logoutApplicationSession({ client }));
+    if (!session || !host) return { revoked: true };
+    // Local credentials are already gone; telling the server is best effort, so an unreachable
+    // server never turns a completed sign-out into an error (audit A14).
+    try {
+      await this.execute<null>(host, session.accessToken, (client) => operations.logoutApplicationSession({ client }));
+      return { revoked: true };
+    } catch {
+      return { revoked: false };
+    }
   }
 
   /** Updates only profile fields supported by the connected server. */
