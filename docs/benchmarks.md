@@ -156,6 +156,17 @@ Fresh runs on the benchmark machine at commit `1f30669`, the `main` branch when 
 
 Much of the desktop's window, renderer and platform code is exercised by the end to end drivers rather than by unit tests, and that is not counted in the desktop coverage.
 
+## Dropped-passage repair simulation
+
+A check of the [#18](https://github.com/sharukeshalagiri/Whisperer/issues/18) repair, not a measurement of the released build: Hugging Face and LibriSpeech were not reachable from the machine it ran on, so Parakeet itself was not run. `tools/benchmark/repair_sim.py` synthesizes speech with espeak-ng (three voices, 130 to 220 words per minute, short and 3 to 6 s pauses, mains hum, white noise at no noise, 30, 20 and 12 dB SNR), splits it with the shipped `_windows` at 30 s, and decodes it with pocketsphinx, a real recognizer whose token times come from the audio. A dropper deletes 1 or 2 runs of 4 to 25 s of tokens from 70% of windows of 15 s or more, as Parakeet does. Each run is scored against the same decoder's undropped output on the same windows, so the numbers measure the repair rather than the decoder. The stress run also drops from 20% of the shorter re-recognized chunks. pocketsphinx gets roughly half the words of this synthetic speech right, so its output changes with context far more than a strong model's would.
+
+| Run | Audio | Drops injected | Words dropped | Still missing after repair | Changed words | Extra words | No-drop control |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| Main, seed 7 | 12 passages, 16.1 min | 32 | 1051 | 97 (90.8% recovered) | 415 | 40 | 7 re-recognitions, 6 words changed |
+| Stress, seed 21, chunks drop 20% | 6 passages, 7.0 min | 16 | 377 | 23 (93.9% recovered) | 138 | 16 | 2 re-recognitions, 2 words changed |
+
+The repair brings back about nine in ten dropped words and almost never acts when nothing was dropped. The cost is wording: a gap recognized on its own differed from the decoder's in-context words at about four of every ten recovered words with this weak decoder. Whether Parakeet does better is not known until `repair_sim.py --engine parakeet --model-dir <model>` and the Windows benchmark run on the real model. The first simulation runs found four faults that the unit tests with a fake model had missed, all fixed before these numbers: speech read as only 60% voiced without a hangover, hum read as speech, an empty window was skipped, and a long gap retried in one piece dropped again.
+
 ## Reproduce
 
 Requires Node 22, Python with jiwer, ffmpeg and PowerShell. Keep the audio, profiles and results outside the checkout.

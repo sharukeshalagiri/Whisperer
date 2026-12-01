@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
+import hashlib
 from collections.abc import Iterator
 from contextlib import contextmanager
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from importlib import import_module
 from typing import Protocol
 from uuid import uuid4
@@ -12,13 +13,16 @@ from uuid import uuid4
 from sqlalchemy import (
     Boolean,
     DateTime,
+    Engine,
     ForeignKey,
     String,
     Text,
     TypeDecorator,
     UniqueConstraint,
     create_engine,
+    delete,
     event,
+    select,
     text,
 )
 from sqlalchemy.orm import (
@@ -272,6 +276,45 @@ class SyncTombstone(Base):
     deleted_at: Mapped[datetime] = mapped_column(UtcDateTime(), nullable=False)
 
 
+#: How long a deletion is remembered for sync; a server that syncs less often than this may
+#: bring an older copy back (D6).
+TOMBSTONE_DAYS = 180
+_HASHED = "sha256:"
+
+
+def dictionary_tombstone_key(phrase: str) -> str:
+    """Name a deleted dictionary phrase by its hash, so the phrase itself is not kept.
+
+    Args:
+        phrase: The deleted entry's phrase, or a key that is already hashed.
+
+    Returns:
+        ``sha256:`` and the phrase's hex digest.
+    """
+    if phrase.startswith(_HASHED):
+        return phrase
+    return _HASHED + hashlib.sha256(phrase.encode()).hexdigest()
+
+
+def prune_tombstones(session: Session, user_id: str, now: datetime) -> None:
+    """Forget one owner's deletions older than ``TOMBSTONE_DAYS``.
+
+    Args:
+        session: Open transaction.
+        user_id: Owner whose deletions are pruned.
+        now: Current time.
+
+    Returns:
+        None.
+    """
+    session.execute(
+        delete(SyncTombstone).where(
+            SyncTombstone.user_id == user_id,
+            SyncTombstone.deleted_at < now - timedelta(days=TOMBSTONE_DAYS),
+        )
+    )
+
+
 def record_tombstone(
     session: Session, user_id: str, kind: str, key: str, deleted_at: datetime
 ) -> None:
@@ -281,12 +324,14 @@ def record_tombstone(
         session: Open transaction that also performs the deletion.
         user_id: Owner of the deleted record.
         kind: Record family: ``note``, ``dictionary`` or ``meeting``.
-        key: Note or meeting id, or the dictionary phrase.
+        key: Note or meeting id, or the dictionary phrase (stored only as its hash).
         deleted_at: When the record was deleted.
 
     Returns:
         None.
     """
+    if kind == "dictionary":
+        key = dictionary_tombstone_key(key)
     existing = session.get(SyncTombstone, (user_id, kind, key))
     if existing is None:
         session.add(SyncTombstone(user_id=user_id, kind=kind, key=key, deleted_at=deleted_at))
@@ -370,10 +415,20 @@ class Database:
         Args:
             url: SQLAlchemy URL for the new API database.
         """
-        self._engine = create_engine(url, future=True)
+        # Bound values can hold note or transcript text; keep them out of errors and logs (D7).
+        self._engine = create_engine(url, future=True, hide_parameters=True)
         if self._engine.dialect.name == "sqlite":
             event.listen(self._engine, "connect", self._configure_sqlite)
         self._sessions = sessionmaker(self._engine, expire_on_commit=False)
+
+    @property
+    def engine(self) -> Engine:
+        """The SQLAlchemy engine, for inspection.
+
+        Returns:
+            The engine every session uses.
+        """
+        return self._engine
 
     @staticmethod
     def _configure_sqlite(connection: _SqliteConnection, _: object) -> None:
@@ -406,6 +461,7 @@ class Database:
         import_module("whisperer_api.metrics_models")
         import_module("whisperer_api.meeting_models")
         Base.metadata.create_all(self._engine)
+        self._hash_dictionary_tombstones()
         if self._engine.dialect.name != "sqlite":
             return
         with self._engine.begin() as connection:
@@ -417,6 +473,28 @@ class Database:
                     continue
                 for statement in statements:
                     connection.execute(text(statement))
+
+    def _hash_dictionary_tombstones(self) -> None:
+        """Replace deleted phrases kept by earlier versions with their hashes (D6).
+
+        Args:
+            None.
+
+        Returns:
+            None.
+        """
+        with self._sessions() as session, session.begin():
+            legacy = session.scalars(
+                select(SyncTombstone).where(
+                    SyncTombstone.kind == "dictionary", ~SyncTombstone.key.startswith(_HASHED)
+                )
+            ).all()
+            for row in legacy:
+                user_id, deleted_at = row.user_id, row.deleted_at
+                key = dictionary_tombstone_key(row.key)
+                session.delete(row)
+                session.flush()
+                record_tombstone(session, user_id, "dictionary", key, deleted_at)
 
     def compact(self) -> None:
         """Rewrite a SQLite file so deleted rows no longer remain in free pages.

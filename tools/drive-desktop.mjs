@@ -706,7 +706,10 @@ function assertRippleGeometry(geometry, label) {
 /**
  * Switches backend through the toggle's own bridge call and checks one direction of the animation:
  * the old page goes inert while it fades, the ripple is sized from live layout, and frames seeked to
- * fixed times paint the outer shell but never the page.
+ * fixed times paint the outer shell but never the page. A frame named `end` is seeked to 1 ms before
+ * the last ripple animation ends, measured from the animations themselves: the delayed echo runs to
+ * 2200 ms, so a fixed earlier time still showed its ring wherever the window's size or display scale
+ * left a corner inside it (#21).
  */
 async function verifyRippleDirection(app, page, mode, frames) {
   const target = mode === 'device' ? 'device' : 'cloud';
@@ -726,14 +729,16 @@ async function verifyRippleDirection(app, page, mode, frames) {
     await page.evaluate((time) => { for (const animation of document.querySelector('.shell-ripple').getAnimations({ subtree: true })) animation.currentTime = time; }, at);
     await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
   };
+  // Stays 1 ms short of the end, so a paused animation is never seeked into its finished state.
+  const end = await page.evaluate(() => Math.max(...document.querySelector('.shell-ripple').getAnimations({ subtree: true }).map((animation) => animation.effect.getComputedTiming().endTime)) - 1);
   // Let the new backend's queries settle so the page itself stays still between captures.
   await page.waitForTimeout(1500);
   for (const time of frames) {
     // At 0 ms every wave is invisible, so that frame is the same layers with no ring: the baseline.
     await seek(0);
     const withoutRipple = await page.screenshot();
-    await seek(time);
-    const withRipple = await page.screenshot({ path: path.join(capture, `connection-ripple-to-${target}-${time}ms.png`) });
+    await seek(time === 'end' ? end : time);
+    const withRipple = await page.screenshot({ path: path.join(capture, `connection-ripple-to-${target}-${time === 'end' ? 'end' : `${time}ms`}.png`) });
     results[time] = (await rippleFootprint(page, withRipple, withoutRipple)).counts;
     assert.equal(results[time].page, 0, `To ${target} at ${time} ms: the ripple painted ${results[time].page} page pixels.`);
   }
@@ -762,7 +767,7 @@ async function finishRipple(page) {
  * re-measuring on collapse and window resize, a quick flip that lands quietly, and reduced motion.
  */
 async function verifyBackendSwitch(app, page) {
-  const frames = [250, 600, 1000, 1400, 1750];
+  const frames = [250, 600, 1000, 1400, 'end'];
   const toDevice = await verifyRippleDirection(app, page, 'device', frames);
   // The wave starts at the toggle in the top bar, crosses the sidebar, and reaches the bottom gutter.
   assert.ok(toDevice[250].topbar > 500, 'To device: the ring must start across the top bar.');
@@ -770,7 +775,7 @@ async function verifyBackendSwitch(app, page) {
   const gutters = (results, side) => Object.values(results).reduce((sum, counts) => sum + counts[side], 0);
   assert.ok(gutters(toDevice, 'rightGutter') > 50 && gutters(toDevice, 'bottomGutter') > 50, 'To device: the ring must cross the right and bottom gutters.');
   assert.ok(toDevice[1400].sidebar > 500, 'To device: late in the run the ring must still be travelling toward the farthest (bottom-left) corner.');
-  assert.equal(toDevice[1750].total, 0, 'To device: the ring must have faded by the end.');
+  assert.equal(toDevice.end.total, 0, 'To device: the ring must have faded by the end.');
   // Collapsing the sidebar and resizing the window while it runs re-measure the clip and the reach.
   await page.getByRole('button', { name: 'Collapse sidebar' }).click();
   await page.waitForTimeout(400);

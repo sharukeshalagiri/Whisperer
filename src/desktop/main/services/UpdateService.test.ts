@@ -43,6 +43,28 @@ describe('UpdateService', () => {
     expect(service.link('release')).toBe('https://git.example/team/Whisperer/releases/tag/v0.2.1-beta.1');
   });
 
+  test('refuses release links that are not https, except to this computer (audit B7)', async () => {
+    const insecure = (pageUrl: string, downloadUrl: string) => setup(async () => Response.json([{
+      tag_name: 'v0.3.0', name: 'Whisperer 0.3.0', draft: false, prerelease: false, published_at: '2026-10-17T12:00:00Z',
+      html_url: pageUrl, assets: [{ name: 'Whisperer-0.3.0-linux-amd64.deb', size: 1, browser_download_url: downloadUrl }],
+    }]));
+    for (const [page, download] of [
+      ['http://git.example/r', 'https://git.example/d.deb'],
+      ['https://git.example/r', 'http://git.example/d.deb'],
+      ['https://git.example/r', 'http://127.0.0.1.evil.example/d.deb'],
+    ]) {
+      const { service } = insecure(page!, download!);
+      const status = await service.check();
+      expect(status.update, `${page} ${download}`).toBeNull();
+      expect(status.error).toMatch(/incompletely/);
+      expect(service.link('download')).toBeNull();
+    }
+    for (const host of ['127.0.0.1:8080', 'localhost', '[::1]:9000']) {
+      const { service } = insecure(`http://${host}/r`, `http://${host}/d.deb`);
+      expect((await service.check()).update?.downloadUrl, host).toBe(`http://${host}/d.deb`);
+    }
+  });
+
   test('reports the running build as current when nothing newer exists', async () => {
     const { service } = setup(async () => feed('0.2.0', '0.1.0'));
     expect((await service.check()).update).toBeNull();

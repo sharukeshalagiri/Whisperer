@@ -119,7 +119,7 @@ class FakeGateway:
         Returns:
             Deterministic raw text.
         """
-        assert audio == b"audio"
+        assert audio == b"\x1a\x45\xdf\xa3audio"
         assert filename == "clip.webm"
         assert content_type == "audio/webm"
         assert language is None
@@ -251,14 +251,15 @@ def test_oidc_device_resource_and_logout_flow(tmp_path: Path) -> None:
         transcript = client.post(
             "/v1/transcriptions",
             headers=headers,
-            files={"file": ("clip.webm", b"audio", "audio/webm")},
+            files={"file": ("clip.webm", b"\x1a\x45\xdf\xa3audio", "audio/webm")},
             data={"polish": "false"},
         )
         assert transcript.status_code == 200
         assert transcript.json()["text"] == "HELLO"
         assert transcript.json()["dictionaryReplacements"] == 1
         assert client.get("/v1/transcripts", headers=headers).json()["items"] == []
-        assert client.post("/v1/auth/logout", headers=headers).status_code == 204
+        response = client.post("/v1/auth/logout", headers=headers)
+        assert response.status_code == 204
         assert client.get("/v1/notes", headers=headers).status_code == 401
         with next(dependencies.database.session()) as session:
             user = session.query(User).one()
@@ -490,11 +491,15 @@ def test_approval_token_is_single_use_and_unguessable(tmp_path: Path) -> None:
         with next(dependencies.database.session()) as session:
             state = session.get_one(DeviceAuthorization, device_code).state
         page = client.get("/auth/callback", params={"code": "code", "state": state}).text
-        assert client.post("/auth/approve", data={"approval": "guess"}).status_code == 400
-        assert client.post("/auth/approve", data={}).status_code == 400
+        response = client.post("/auth/approve", data={"approval": "guess"})
+        assert response.status_code == 400
+        response = client.post("/auth/approve", data={})
+        assert response.status_code == 400
         token = _approval_token(page)
-        assert client.post("/auth/approve", data={"approval": token}).status_code == 200
-        assert client.post("/auth/approve", data={"approval": token}).status_code == 400
+        response = client.post("/auth/approve", data={"approval": token})
+        assert response.status_code == 200
+        response = client.post("/auth/approve", data={"approval": token})
+        assert response.status_code == 400
 
 
 def test_sign_in_code_matches_the_desktop_derivation() -> None:

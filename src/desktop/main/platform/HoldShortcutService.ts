@@ -20,7 +20,7 @@ export interface NativeKeyboardHook {
   off(event: 'keydown', listener: (event: NativeKeyboardEvent) => void): this
   /** Remove one keyboard-up notification. */
   off(event: 'keyup', listener: (event: NativeKeyboardEvent) => void): this
-  /** Begin the native hook after the user explicitly enables hold-to-talk. */
+  /** Begin the native hook while a configured shortcut (the default dictation shortcuts included) needs it. */
   start(): void
   /** Stop the native hook when hold-to-talk is disabled or the app pauses. */
   stop(): void
@@ -49,7 +49,11 @@ export interface HoldShortcutServiceDependencies {
   readonly isAccessibilityGranted?: () => boolean
   /** Checks package presence without loading the native hook. */
   readonly isInstalled?: () => boolean
-  /** Lazily loads the hook and its exported key map only after explicit user opt-in. */
+  /**
+   * Lazily loads the hook and its exported key map the first time a configured shortcut needs it.
+   * The dictation shortcuts are bound by default, so the hook normally loads at startup; it records
+   * nothing and acts only on configured chords (audit B9).
+   */
   readonly createNative?: () => NativeHoldLibrary
 }
 
@@ -198,6 +202,8 @@ export class HoldShortcutService {
   /** Register configured chords against one native hook, reporting each real outcome. */
   registerMany(bindings: readonly NativeShortcutBinding[], enabled: boolean): ShortcutRegistration[] {
     this.unregister()
+    // Nothing to watch: never load the native module (audit B9).
+    if (!bindings.length) return []
     const capability = this.capability()
     if (!enabled || !capability.granted) return bindings.map(({ accelerator }) => ({
       registered: false, accelerator, reason: !enabled ? 'Hold-to-talk is disabled.' : capability.reason ?? 'Native shortcuts are unavailable.',

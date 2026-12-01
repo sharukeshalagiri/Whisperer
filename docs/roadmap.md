@@ -18,12 +18,12 @@ Linux arm64 is in the dependency lock but has not been installed or run.
 
 ## Known issues (to do)
 
-Defects measured or observed in the released 0.2.0-beta.2 build, planned for 0.2.0-beta.3. Details and measurements are in [benchmarks.md](benchmarks.md).
+The defects measured in 0.2.0-beta.2 have fixes on main that still need a run on real hardware:
 
-- **High:** Parakeet drops passages of 11 to 185 words in long audio, 9.26% WER on the dictation path against 4.51% on the meeting pipeline ([#18](https://github.com/sharukeshalagiri/Whisperer/issues/18)).
-- **Medium:** a whisper-base dictation once returned no text within 120 s, 1 of 11 attempts, and the retry worked ([#19](https://github.com/sharukeshalagiri/Whisperer/issues/19)).
-- **Low:** the first Parakeet dictation of a session took 5.14 s against a 1.93 s median ([#20](https://github.com/sharukeshalagiri/Whisperer/issues/20)).
-- **Low:** `tools/drive-desktop.mjs` fails on Windows at the backend switch animation check ([#21](https://github.com/sharukeshalagiri/Whisperer/issues/21)).
+- **#18:** rerun `tools/benchmark` and `repair_sim.py --engine parakeet` on Windows and confirm both paths approach the 2.17% measured without the dropped runs.
+- **#19:** confirm the retry removes the empty whisper-base result on Windows; the original failure was not reproduced.
+- **#20:** measure first-dictation latency after warm-up.
+- **#21:** rerun `tools/drive-desktop.mjs` on Windows.
 
 ## Known limitations
 
@@ -34,7 +34,6 @@ Defects measured or observed in the released 0.2.0-beta.2 build, planned for 0.2
 - The Fn (Globe) key and mouse buttons cannot be bound as shortcuts. Press-and-hold shortcuts need Accessibility on macOS and are unavailable on Wayland.
 - On Linux the recording pill keeps its hit target active, because Electron cannot forward ignored mouse movement there.
 - Spellchecking is off on Linux, because Chromium would download its dictionaries from Google at startup. Windows and macOS use the system spellchecker.
-- The active application name is not captured on any platform, so the Insights apps card stays empty.
 - Automatic transforms after dictation are not implemented; the controls stay disabled and say so. A transform's replacement is pasted only if the same text is still selected, and View changes shows the before and after.
 - Scratchpad has no version history yet; its history button stays disabled.
 - Dictation history keeps text only. No audio is retained for playback, and there is no in-app feedback on a dictation.
@@ -76,66 +75,23 @@ Defects measured or observed in the released 0.2.0-beta.2 build, planned for 0.2
 
 ## Open audit findings
 
-The November 2026 audit's critical, high and medium findings are fixed. These low-severity ones are open; the ids match the audit report.
+The November 2026 audit's critical, high and medium findings are fixed, and so are all but these low-severity ones; the ids match the audit report.
 
 ### Desktop
 
-- **A7** Insights "Apps dictated into" stays at 0: app names are not recorded.
-- **A12** For a resumed meeting, playback and Export audio each use one segment, not the whole recording.
-- **A13** Settings › Account says Local-mode data is not merged into a server account, although Sync now merges notes, dictionary and meeting text.
-- **A14** Signing out while the server is unreachable signs out locally but shows an error.
-- **A15** A meeting that is already on the server cannot be deleted while offline.
-- **A17** The All and Personal tabs on Dictionary and Snippets do not filter.
-- **A18** "Open Whisperer at login" is shown on Linux, where it does nothing. The `retainAudio` setting is accepted and ignored.
-- **A19** The bridge exposes `history.clear`, `transformations.start` and `diagnostics.open` without a control that uses them.
-- **A20** The Notetaker shortcut can start a meeting before a freshly created hub window is listening. Resume lacks the server-switch and erase guards that Start has.
 - **B2** A transform's selection capture saves and restores plain text only, so images or rich text on the clipboard are lost, and the temporary copy appears in clipboard history. After a paste, only plain text is put back.
 - **B3** The paste target is the focused window and process, so a different field or tab in the same window still matches.
-- **B4** IPC checks the owning window and validates every payload, but does not check the frame's origin, and most channels are not limited to the window that needs them.
-- **B5** No `will-redirect`, `will-attach-webview` or `web-contents-created` guards; navigation and new windows are already denied.
-- **B6** DevTools can be opened in packaged builds.
-- **B7** Update links are checked for scheme only, and `http:` is accepted.
-- **B8** `WHISPERER_DESKTOP_DATA_DIR` is honoured in packaged builds without validating the path.
-- **B9** The keyboard hook loads with the default hold-to-talk shortcut. It records nothing and fires only on configured shortcuts, but a code comment says it is opt-in.
-- **B10** Windows helpers start `powershell.exe` by name rather than by its full System32 path.
-- **B11, B13** Builds are unsigned, the bundled API source is outside ASAR integrity, and the update notice does not verify an installer digest (SHA256SUMS is published with each release).
-- **B12** The permission check handler grants `media` without checking that it is audio; the request handler does require audio only.
-- **D10** Deleting on-device data needs the on-device server to be running.
-- **D11** With "sync at startup" on, erased on-device data comes back from the server account, and the erase dialog does not warn about it.
-- **D13** File-system errors in the log include full paths, which contain the OS user name.
-- **E12** A meeting segment is read into memory whole for each upload attempt.
-- **E13** If writing the launch config fails during an automatic restart, the status can keep showing the old port.
+- **B11, B13** Builds are unsigned and the bundled API source is outside ASAR integrity; both need signing certificates. The update notice opens the release page in the browser and downloads nothing, so there is no installer for the app to verify (SHA256SUMS is published with each release).
 - **E15** Not verified on macOS: unsigned upgrades may lose access to the keychain entry, and the saved session would then be dropped.
 - **F1** Not verified: X11 key events use `xdotool key --window` (synthetic events). Tk and Chromium accept them; GTK applications are untested.
 
-### API
-
-- **A10** When polish fails, the raw transcript is returned, but nothing in the response tells the desktop that polish was skipped, so the user is not told.
-- **A16** With the language model off, a finished meeting still queues a summary, which ends as failed with a generic message.
-- **A22, A23** The configuration guide gives the wrong `DATABASE_URL` default, and its deploy steps include `make api-contract`, which needs a git checkout.
-- **C6** `durationMs` on a segment upload has no upper bound, and there is no per-user storage quota.
-- **C7** A completed sign-in that is never redeemed keeps its tokens in plain text until it expires, and expired rows are not purged.
-- **C8** A repeated `/login` with an active device code answers 500, and `verifier_challenge` length and format are not validated.
-- **C9** API responses carry no `nosniff`, `Cache-Control: no-store` or HSTS headers; only the sign-in pages do.
-- **C10 (D14)** The container runs uvicorn with its access log on, which records the OIDC authorization code in `/auth/callback` request lines.
-- **C11** The server does not validate configured inference URLs (scheme, embedded credentials), and the SSRF model is not documented.
-- **C12** `/v1/transcriptions` accepts any `audio/*` type and does not check the bytes.
-- **D1** Two clients still honour a configured proxy for loopback addresses: the `preflight` command and the OIDC client. Neither carries audio or text.
-- **C14, C16** Development dependencies with advisories: js-yaml, undici and @hey-api packages in code generation and build tooling. None of them ships in the app. (pytest is now 9.2.)
-- **D6** Sync tombstones are never pruned; dictionary tombstones keep the deleted phrase.
-- **D7** The database engine does not hide SQL parameters, so an unexpected database error could log note or transcript text.
-- **D8** The API reference says dictionary substitutions run after polish; the code runs them before.
-- **D12** Deleting a server account does not compact a SQLite database.
-- **D15** onnxruntime's Windows telemetry events are not explicitly disabled.
-- **D16** The device-setup README mentions custom Hugging Face model ids, which the app does not accept.
-- **E14** Model downloads cannot resume; an interrupted download starts again from zero.
 
 ## Dependency updates held back
 
 Dependabot pull requests that were closed rather than merged, and why.
 
-- **npm development group (#2):** TypeScript 7 cannot be installed yet, because typescript-eslint 8.72 supports TypeScript below 6.1 only (`npm ci` fails with ERESOLVE). The same group also held Electron 45, Vite 8, electron-vite 6 and @types/node 26. Each of these major upgrades needs its own migration and an end-to-end run of the packaged app, so they will be done one at a time.
-- **cryptography 50 for Intel macOS (#10):** cryptography 49 and later publish no Intel macOS wheel, and Local mode installs with `--no-build`, so the Intel macOS pin stays at `cryptography<49`. Other platforms already use cryptography 50. Revisit when an Intel macOS wheel is published or Intel Macs are no longer supported.
+- **TypeScript 7 (#2, #30):** typescript-eslint 8.73 supports TypeScript below 6.1 only (`npm ci` fails with ERESOLVE), so TypeScript stays at 6.0.3. Electron 45, Vite 8 and electron-vite 6 from the same group are merged. `@types/node` follows the Node that Electron runs (24), not the newest major.
+- **cryptography 50 for Intel macOS (#10):** cryptography 49 and later publish no Intel macOS wheel, and Local mode installs with `--no-build`, so the Intel macOS pin stays at `cryptography<49`. Other platforms use cryptography 50. Three Dependabot alerts (X.509 path building and name constraints, PKCS#7 decryption) therefore stay open for that one build; Whisperer verifies TLS through Python's `ssl` module and uses neither the X.509 verifier nor PKCS#7, so they do not reach it. Revisit when an Intel macOS wheel is published or Intel Macs are no longer supported.
 
 ## Planned
 

@@ -31,7 +31,7 @@ from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 from sse_starlette.sse import EventSourceResponse
 
-from whisperer_api.audio import AudioDecodeError
+from whisperer_api.audio import AudioDecodeError, audio_bytes_match
 from whisperer_api.auth import (
     DeviceAuthorizationService,
     OidcClient,
@@ -121,6 +121,7 @@ from whisperer_api.schemas import (
     TranscriptResponse,
     UserUpdateRequest,
 )
+from whisperer_api.security_headers import SecurityHeadersMiddleware
 from whisperer_api.settings import Settings
 from whisperer_api.sync import SyncService
 from whisperer_api.sync_schemas import SyncMergeResponse, SyncSnapshot
@@ -145,6 +146,8 @@ if TYPE_CHECKING:
 
 _LOGGER = logging.getLogger("whisperer_api")
 _MAX_AUDIO_BYTES = 25 * 1024 * 1024
+#: One segment may claim at most six hours; the desktop records about two per segment.
+_MAX_SEGMENT_DURATION_MS = 6 * 60 * 60 * 1000
 _NOT_FOUND = "Not Found"
 # Sign-in and session routes that do not exist on an on-device server.
 _REMOTE_ONLY_PATHS = frozenset(
@@ -521,6 +524,7 @@ def create_app(
     if local is not None:
         _guard_loopback(app, local)
     local_auth = dependencies.local_auth
+    app.add_middleware(SecurityHeadersMiddleware)
     app.add_middleware(
         RequestLimitMiddleware,
         bearer_subject=(
@@ -600,7 +604,9 @@ def create_app(
 
     @app.get("/login", operation_id="beginBrowserLogin")
     async def login(
-        device_code: UUID, verifier_challenge: str, session: session_dependency
+        device_code: UUID,
+        verifier_challenge: Annotated[str, Query(pattern=r"^[A-Za-z0-9_-]{43}$")],
+        session: session_dependency,
     ) -> RedirectResponse:
         """Start an OIDC browser login bound to a desktop device verifier.
 
@@ -615,7 +621,12 @@ def create_app(
         _remote_only(dependencies)
         if not dependencies.settings.authentication_configured:
             raise HTTPException(503, "Authentication is not configured.")
-        record = dependencies.devices.begin(session, str(device_code), verifier_challenge)
+        try:
+            record = dependencies.devices.begin(session, str(device_code), verifier_challenge)
+        except ValueError as error:
+            raise HTTPException(
+                409, "This sign-in has already started. Start again from Whisperer."
+            ) from error
         state, nonce, code_verifier = dependencies.devices.new_oauth_values()
         dependencies.devices.bind_browser_state(session, record, state, nonce, code_verifier)
         return RedirectResponse(
@@ -885,6 +896,8 @@ def create_app(
         # never rows that point at half-deleted audio.
         session.commit()
         dependencies.meetings.remove_user_audio(user.id)
+        # Deleted rows stay readable in SQLite free pages until the file is rewritten (D12).
+        dependencies.database.compact()
         return Response(status_code=204)
 
     _register_resources(app, dependencies, session_dependency)
@@ -1328,6 +1341,8 @@ def _register_resources(
         audio = await file.read(_MAX_AUDIO_BYTES + 1)
         if len(audio) > _MAX_AUDIO_BYTES:
             raise HTTPException(413, "Audio uploads are limited to 25 MB.")
+        if not audio_bytes_match(audio, file.content_type):
+            raise HTTPException(415, "The uploaded file is not audio of a supported format.")
         try:
             item = await dependencies.resources.transcribe(
                 session,
@@ -1677,7 +1692,7 @@ def _register_meetings(
         meeting_id: UUID,
         segment_id: UUID,
         file: UploadFile = File(),
-        duration_ms: int = Query(alias="durationMs", ge=0),
+        duration_ms: int = Query(alias="durationMs", ge=0, le=_MAX_SEGMENT_DURATION_MS),
         language: str | None = None,
         session: Session = Depends(dependencies.get_session),
         user: User = Depends(user_dependency),

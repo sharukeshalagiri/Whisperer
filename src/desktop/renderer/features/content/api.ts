@@ -99,11 +99,6 @@ export function deleteHistoryEntry(id: string): Promise<void> {
   return window.whisperer.history.delete(id)
 }
 
-/** Deletes all local dictation records. */
-export function clearHistory(): Promise<void> {
-  return window.whisperer.history.clear()
-}
-
 /** Copies one local dictation record through the desktop host. */
 export function copyHistoryEntry(id: string): Promise<void> {
   return window.whisperer.history.copy(id)

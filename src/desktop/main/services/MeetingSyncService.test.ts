@@ -35,8 +35,9 @@ function fixture() {
     patchMeetingTranscript: vi.fn(async () => remote),
     patchMeetingSummary: vi.fn(async () => remote),
     putDictationMetric: vi.fn(async () => undefined),
+    deleteMeeting: vi.fn(async () => undefined),
   };
-  const service = new MeetingSyncService(api, store, () => new Uint8Array([1]), () => scope);
+  const service = new MeetingSyncService(api, store, async () => new Blob([new Uint8Array([1])]), () => scope);
   return { store, service, api, changeScope: () => { scope = 'b'; store.setScope(ownerB); } };
 }
 
@@ -62,6 +63,21 @@ describe('MeetingSyncService', () => {
     expect(api.uploadMeetingSegment.mock.invocationCallOrder[0]!).toBeLessThan(api.finishMeeting.mock.invocationCallOrder[0]!);
     expect(store.listOutbox()).toEqual([]);
     expect(store.listMeetingSegments('meeting')[0]!.status).toBe('synced');
+  });
+
+  test('a sync that joins a run in its listing phase still delivers work queued meanwhile', async () => {
+    const { store, service, api } = fixture();
+    store.saveMeeting({ id: 'meeting', title: 'Meeting', createdAt: Date.parse(remote.startedAt), durationMs: 0, transcript: '', summary: '', status: 'complete', revision: 1 });
+    let release!: () => void;
+    api.listMeetings.mockImplementationOnce(() => new Promise<ApiMeeting[]>((resolve) => { release = () => resolve([remote]); }));
+    const first = service.sync();
+    await vi.waitFor(() => expect(api.listMeetings).toHaveBeenCalledTimes(1));
+    service.queueMetadata({ id: 'meeting', title: 'Renamed meeting', revision: 1 });
+    const second = service.sync();
+    release();
+    await Promise.all([first, second]);
+    expect(api.patchMeeting).toHaveBeenCalledTimes(1);
+    expect(store.listOutbox()).toEqual([]);
   });
 
   test('does not cache a late response or acknowledge work in a replacement account', async () => {
@@ -102,6 +118,26 @@ describe('MeetingSyncService', () => {
     expect(store.getMeeting('meeting')?.durationMs).toBe(60000);
   });
 
+  test('a rename after a text edit retries once with the current revision, unless the title changed elsewhere', async () => {
+    const { store, service, api } = fixture();
+    store.saveMeeting({ id: 'meeting', title: 'Meeting', createdAt: 1, durationMs: 0, transcript: '', summary: '', status: 'complete', revision: 1 });
+    api.patchMeeting.mockRejectedValueOnce(new ApiError('The meeting changed.', 412)).mockResolvedValueOnce({ ...remote, title: 'Renamed meeting', revision: 4 });
+    api.getMeeting.mockResolvedValueOnce({ ...remote, title: 'Meeting', revision: 3 });
+    api.listMeetings.mockResolvedValue([{ ...remote, title: 'Renamed meeting', revision: 4 }]);
+    service.queueMetadata({ id: 'meeting', title: 'Renamed meeting', revision: 1, previousTitle: 'Meeting' });
+    await service.sync();
+    expect(api.patchMeeting).toHaveBeenLastCalledWith({ id: 'meeting', title: 'Renamed meeting', revision: 3 });
+    expect(store.listOutbox()).toEqual([]);
+    expect(store.getMeeting('meeting')?.title).toBe('Renamed meeting');
+
+    // Someone renamed it on another device: that is a real conflict, not retried.
+    api.patchMeeting.mockReset().mockRejectedValue(new ApiError('The meeting changed.', 412));
+    api.getMeeting.mockResolvedValueOnce({ ...remote, title: 'Renamed elsewhere', revision: 5 });
+    service.queueMetadata({ id: 'meeting', title: 'Mine', revision: 4, previousTitle: 'Renamed meeting' });
+    await service.sync();
+    expect(api.patchMeeting).toHaveBeenCalledTimes(1);
+  });
+
   test('makes a stale revision visible and permits subsequent events to be delivered', async () => {
     const { store, service, api } = fixture();
     store.saveMeeting({ id: 'meeting', title: 'Meeting', createdAt: 1, durationMs: 0, transcript: 'Conflict draft', summary: '', status: 'complete', syncState: 'pending' });
@@ -128,7 +164,7 @@ describe('MeetingSyncService', () => {
 
   test('treats missing segment audio as permanent', async () => {
     const { store, api } = fixture();
-    const service = new MeetingSyncService(api, store, () => null, () => 'a');
+    const service = new MeetingSyncService(api, store, async () => null, () => 'a');
     queueSegmentAndMetric(store, service);
     await service.sync();
     expect(api.uploadMeetingSegment).not.toHaveBeenCalled();
@@ -155,7 +191,7 @@ describe('server deletions', () => {
   test('drop a synced meeting from the local cache, with its audio', async () => {
     const { store, api } = fixture();
     const removed: string[] = [];
-    const service = new MeetingSyncService(api, store, () => new Uint8Array([1]), () => 'a', (path) => removed.push(path));
+    const service = new MeetingSyncService(api, store, async () => new Blob([new Uint8Array([1])]), () => 'a', (path) => removed.push(path));
     store.saveMeeting({ id: 'gone', title: 'Deleted elsewhere', createdAt: 1, durationMs: 0, transcript: 'private words', summary: '', status: 'complete', syncState: 'synced' });
     store.saveMeeting({ id: 'draft', title: 'Not uploaded yet', createdAt: 2, durationMs: 0, transcript: '', summary: '', status: 'complete', syncState: 'pending' });
     await service.sync();
@@ -170,6 +206,55 @@ describe('server deletions', () => {
     store.saveMeeting({ id: 'kept', title: 'Cached', createdAt: 1, durationMs: 0, transcript: 't', summary: '', status: 'complete', syncState: 'synced' });
     await service.sync();
     expect(store.getMeeting('kept')).not.toBeNull();
+  });
+});
+
+
+describe('segment audio', () => {
+  test('hands the upload the file-backed blob as read, without copying it into memory (audit E12)', async () => {
+    const { store, api } = fixture();
+    const audio = new Blob([new Uint8Array([7, 8, 9])], { type: 'audio/webm' });
+    const read = vi.fn(async () => audio);
+    const service = new MeetingSyncService(api, store, read, () => 'a');
+    queueSegmentAndMetric(store, service);
+    await service.sync();
+    expect(read).toHaveBeenCalledTimes(1);
+    expect(api.uploadMeetingSegment).toHaveBeenCalledWith(expect.objectContaining({ audio }));
+  });
+});
+
+describe('offline deletion', () => {
+  test('a queued delete reaches the server on the next sync, before the listing, and the meeting never comes back', async () => {
+    const { store, service, api } = fixture();
+    service.queueDelete('meeting');
+    api.deleteMeeting.mockRejectedValueOnce(new Error('fetch failed'));
+    await service.sync();
+    expect(api.listMeetings).not.toHaveBeenCalled();
+    expect(store.getMeeting('meeting')).toBeNull();
+    expect(store.listOutbox()).toHaveLength(1);
+
+    await service.sync();
+    expect(api.deleteMeeting).toHaveBeenLastCalledWith('meeting');
+    expect(store.listOutbox()).toHaveLength(0);
+    // The server answered the listing before it applied the delete elsewhere; still not cached again.
+    expect(store.getMeeting('meeting')).toBeNull();
+  });
+
+  test('a delete the server already applied (404) counts as delivered', async () => {
+    const { store, service, api } = fixture();
+    api.listMeetings.mockResolvedValue([]);
+    service.queueDelete('meeting');
+    api.deleteMeeting.mockRejectedValueOnce(new ApiError('Not found', 404));
+    await service.sync();
+    expect(store.listOutbox()).toHaveLength(0);
+  });
+
+  test('a response for a meeting with a queued delete is not cached', async () => {
+    const { store, service, api } = fixture();
+    api.deleteMeeting.mockRejectedValue(new Error('fetch failed'));
+    service.queueDelete('meeting');
+    await service.refresh('meeting');
+    expect(store.getMeeting('meeting')).toBeNull();
   });
 });
 

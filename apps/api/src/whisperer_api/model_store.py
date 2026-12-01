@@ -14,7 +14,6 @@ import json
 import logging
 import os
 import shutil
-import uuid
 from collections.abc import Callable
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
@@ -120,7 +119,9 @@ CATALOG: dict[str, ModelSpec] = {
             title="Parakeet TDT 0.6B v3 (int8)",
             license="cc-by-4.0",
             languages=_PARAKEET_LANGUAGES,
-            window_seconds=60.0,
+            # 60 s windows let Parakeet drop whole passages; 30 s halved the dropped words in the
+            # benchmark (docs/benchmarks.md, #18). speech_repair recovers the rest.
+            window_seconds=30.0,
             files=(
                 ModelFile(
                     "config.json",
@@ -292,8 +293,10 @@ class ModelStore:
         """
         if not self._root.is_dir():
             return
+        resumable = {self.partial_path(spec).name for spec in self.catalog.values()}
         for child in self._root.iterdir():
-            if child.name.startswith(".staging-") and not child.is_symlink():
+            stale_partial = child.name.startswith(".partial-") and child.name not in resumable
+            if (child.name.startswith(".staging-") or stale_partial) and not child.is_symlink():
                 shutil.rmtree(child, ignore_errors=True)
         # A crash between moving an old install aside and installing the new one
         # leaves "<revision>.previous"; restore it when nothing replaced it.
@@ -310,8 +313,25 @@ class ModelStore:
                 # Never block startup; the model then reports itself missing.
                 _LOGGER.warning("could not restore a previous model install: %s", error.strerror)
 
+    def partial_path(self, spec: ModelSpec) -> Path:
+        """The private folder an interrupted download of this exact revision resumes from.
+
+        Args:
+            spec: Catalog entry.
+
+        Returns:
+            A folder name derived from the entry's id and revision.
+        """
+        name = hashlib.sha256(f"{spec.id}@{spec.revision}".encode()).hexdigest()[:16]
+        return self._root / f".partial-{name}"
+
     async def download(self, spec: ModelSpec, progress: Progress) -> Path:
         """Fetch, verify and atomically install every pinned file.
+
+        A network failure or cancellation keeps what arrived in a private partial folder, so the
+        next attempt continues each file with a Range request (E14). Every file is still checked
+        against its pinned size and SHA-256 before anything is installed, and a file that fails
+        is deleted, never resumed.
 
         Args:
             spec: Catalog entry.
@@ -325,8 +345,11 @@ class ModelStore:
         """
         self._root.mkdir(parents=True, exist_ok=True)
         _restrict(self._root)
-        staging = self._root / f".staging-{uuid.uuid4().hex}"
-        staging.mkdir(mode=0o700)
+        staging = self.partial_path(spec)
+        if staging.is_symlink():
+            staging.unlink()
+        staging.mkdir(mode=0o700, exist_ok=True)
+        _restrict(staging)
         completed = 0
         try:
             async with self._client_factory() as client:
@@ -360,10 +383,11 @@ class ModelStore:
                 shutil.rmtree(previous, ignore_errors=True)
             return target
         except httpx.HTTPError as error:
+            # Keep the verified progress; the next attempt resumes from it.
             raise ModelIntegrityError("The speech model download failed: network error.") from error
-        finally:
-            if staging.exists():
-                shutil.rmtree(staging, ignore_errors=True)
+        except (ModelIntegrityError, OSError):
+            shutil.rmtree(staging, ignore_errors=True)
+            raise
 
     async def _fetch(
         self,
@@ -391,15 +415,38 @@ class ModelStore:
             ModelIntegrityError: If the response fails, overruns or mismatches.
         """
         url = f"{_HUB}/{spec.repository}/resolve/{spec.revision}/{file.path}"
+        path = staging / file.path
+        existing = path.stat().st_size if path.is_file() and not path.is_symlink() else 0
+        if existing > file.size:
+            existing = 0
         digest = hashlib.sha256()
-        received = 0
-        descriptor = os.open(staging / file.path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-        with os.fdopen(descriptor, "wb") as handle:
-            async with client.stream("GET", url, follow_redirects=True, timeout=60.0) as response:
-                if response.status_code != 200:
-                    raise ModelIntegrityError(
-                        f"The speech model download failed: {file.path} is unavailable."
-                    )
+        if existing:
+            with path.open("rb") as previous:
+                for chunk in iter(lambda: previous.read(_CHUNK_BYTES), b""):
+                    digest.update(chunk)
+        if existing == file.size:
+            if digest.hexdigest() != file.sha256:
+                raise ModelIntegrityError(
+                    f"The speech model download failed verification: {file.path}."
+                )
+            progress(completed + existing, spec.total_bytes)
+            return completed + existing
+        headers = {"Range": f"bytes={existing}-"} if existing else {}
+        async with client.stream(
+            "GET", url, headers=headers, follow_redirects=True, timeout=60.0
+        ) as response:
+            if existing and response.status_code == 200:
+                # The server ignored the range; start this file again.
+                existing = 0
+                digest = hashlib.sha256()
+            elif response.status_code != (206 if existing else 200):
+                raise ModelIntegrityError(
+                    f"The speech model download failed: {file.path} is unavailable."
+                )
+            flags = os.O_WRONLY | os.O_CREAT | (os.O_APPEND if existing else os.O_TRUNC)
+            descriptor = os.open(path, flags | getattr(os, "O_NOFOLLOW", 0), 0o600)
+            received = existing
+            with os.fdopen(descriptor, "ab" if existing else "wb") as handle:
                 async for chunk in response.aiter_bytes(_CHUNK_BYTES):
                     received += len(chunk)
                     if received > file.size:

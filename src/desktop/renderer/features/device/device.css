@@ -499,6 +499,8 @@
   color: var(--muted);
   line-height: 1.45;
 }
+.settings-dialog label.settings-dialog__check { align-items: center; display: flex; gap: 8px; font-weight: 600; }
+
 .settings-dialog__list {
   margin: 0 0 4px;
   padding-left: 20px;

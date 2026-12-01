@@ -107,6 +107,33 @@ class Settings(BaseSettings):
             raise ValueError("public OpenID Connect URLs must use HTTPS")
         return value
 
+    @field_validator("gateway_base_url", "speech_base_url", "llm_base_url", mode="after")
+    @classmethod
+    def _plain_inference_url(cls, value: HttpUrl | None) -> HttpUrl | None:
+        """Accept only HTTP(S) inference endpoints without embedded credentials.
+
+        The operator chooses these URLs and the server calls them with users' audio and text, so
+        they are trusted configuration rather than user input (the SSRF model): users can never
+        set or change them. Keys belong in the matching ``*_API_KEY`` setting, never in a URL,
+        where they would leak into logs and error messages.
+
+        Args:
+            value: Parsed optional inference URL.
+
+        Returns:
+            The same URL when absent or acceptable.
+
+        Raises:
+            ValueError: If the scheme is not HTTP(S) or the URL carries a user name or password.
+        """
+        if value is None:
+            return value
+        if value.scheme not in {"http", "https"}:
+            raise ValueError("inference URLs must use http or https")
+        if value.username or value.password:
+            raise ValueError("put the key in the matching *_API_KEY setting, not in the URL")
+        return value
+
     @field_validator("token_secret", mode="after")
     @classmethod
     def _require_long_token_secret(cls, value: SecretStr | None) -> SecretStr | None:

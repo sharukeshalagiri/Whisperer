@@ -55,9 +55,11 @@ def test_anonymous_bodies_are_refused_before_parsing(
 ) -> None:
     """Without a valid token the answer is 401, never a validation error about the body."""
     client, _ = api
-    assert client.post("/v1/sync", content=b"{not json").status_code == 401
+    response = client.post("/v1/sync", content=b"{not json")
+    assert response.status_code == 401
     forged = {"Authorization": "Bearer not-a-token"}
-    assert client.post("/v1/notes", headers=forged, content=b"x" * 1000).status_code == 401
+    response = client.post("/v1/notes", headers=forged, content=b"x" * 1000)
+    assert response.status_code == 401
 
 
 def test_declared_oversized_bodies_are_refused(api: tuple[TestClient, dict[str, str]]) -> None:
@@ -146,9 +148,11 @@ def test_gateway_routes_are_limited_per_account(tmp_path: Path) -> None:
         limited = client.post("/v1/text-transformations", headers=first, json=body)
         assert limited.status_code == 429
         assert int(limited.headers["retry-after"]) >= 1
-        assert client.post("/v1/text-transformations", headers=second, json=body).status_code != 429
+        response = client.post("/v1/text-transformations", headers=second, json=body)
+        assert response.status_code != 429
         note = {"title": "t", "content": "c"}
-        assert client.post("/v1/notes", headers=first, json=note).status_code == 201
+        response = client.post("/v1/notes", headers=first, json=note)
+        assert response.status_code == 201
 
 
 def test_sliding_window_frees_slots_after_a_minute() -> None:

@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, openAsBlob, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, test, vi } from 'vitest';
@@ -259,9 +259,38 @@ describe('ApiService', () => {
       settings: serviceSettings,
     });
 
-    await expect(service.signOut()).rejects.toThrow('offline');
+    // Offline sign-out completes locally; it only reports that the server did not revoke the session (audit A14).
+    await expect(service.signOut()).resolves.toEqual({ revoked: false });
     expect(serviceSettings.get()).toMatchObject({ apiHost: null, authenticated: false });
     expect(signOuts).toBe(1);
+  });
+
+  test('uploads a meeting segment from a file-backed blob (audit E12)', async () => {
+    const directory = mkdtempSync(join(tmpdir(), 'whisperer-upload-'));
+    const path = join(directory, 'segment.webm');
+    writeFileSync(path, new Uint8Array([1, 2, 3, 4]));
+    const serviceSettings = settings();
+    serviceSettings.setConnection('https://api.example.test', { accessToken: 'access', refreshToken: 'refresh' });
+    let uploaded: File | null = null;
+    const service = new ApiService({
+      fetch: async (input) => {
+        const request = input instanceof Request ? input : new Request(input);
+        if (request.method === 'POST') { uploaded = (await request.formData()).get('file') as File; return json({}); }
+        return json({ id: 'm', title: 'm', startedAt: '2026-10-13T00:00:00Z', endedAt: null, durationMs: 0, revision: 1, transcript: '', transcriptRevision: 0, summary: '', summaryRevision: 0, summarySourceRevision: null, summaryStale: false, transcriptStatus: 'pending', summaryStatus: 'idle', error: null, hasAudio: true });
+      },
+      onSignOut: () => undefined,
+      openExternal: async () => undefined,
+      settings: serviceSettings,
+    });
+    try {
+      await service.uploadMeetingSegment({ meetingId: 'm', segmentId: 's', audio: await openAsBlob(path), filename: 'segment.webm', contentType: 'audio/webm', durationMs: 1000, language: 'en' });
+      expect(uploaded).not.toBeNull();
+      expect([...new Uint8Array(await uploaded!.arrayBuffer())]).toEqual([1, 2, 3, 4]);
+      expect(uploaded!.name).toBe('segment.webm');
+      expect(uploaded!.type).toBe('audio/webm');
+    } finally {
+      rmSync(directory, { recursive: true, force: true });
+    }
   });
 
   test('passes the transcription cancellation signal into generated HTTP requests', async () => {

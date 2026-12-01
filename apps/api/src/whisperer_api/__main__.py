@@ -7,10 +7,23 @@ import asyncio
 import json
 from dataclasses import asdict
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
     from whisperer_api.settings import Settings
+
+
+def preflight_client_options() -> dict[str, Any]:
+    """Options for the preflight command's HTTP client.
+
+    Like the server's own clients, it calls loopback endpoints directly, never through a proxy.
+
+    Returns:
+        Keyword arguments for ``httpx.AsyncClient``.
+    """
+    from whisperer_api.http_clients import LOOPBACK_DIRECT
+
+    return {"follow_redirects": False, "mounts": LOOPBACK_DIRECT}
 
 
 class CommandRunner:
@@ -41,7 +54,7 @@ class CommandRunner:
 
         from whisperer_api.preflight import PreflightService
 
-        async with httpx.AsyncClient(follow_redirects=False) as client:
+        async with httpx.AsyncClient(**preflight_client_options()) as client:
             result = await PreflightService(self._settings, client).run()
         print(
             json.dumps(

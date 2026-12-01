@@ -18,7 +18,7 @@ from joserfc import jwt
 from joserfc.errors import JoseError
 from joserfc.jwk import KeySet, OctKey
 from joserfc.jwt import JWTClaimsRegistry
-from sqlalchemy import or_, select, update
+from sqlalchemy import delete, or_, select, update
 from sqlalchemy.engine import CursorResult
 from sqlalchemy.orm import Session
 
@@ -515,6 +515,8 @@ class DeviceAuthorizationService:
             ValueError: If an active device code already exists.
         """
         now = self._clock.now()
+        # Expired sign-ins, and any completion tokens nobody redeemed, go now (C7).
+        session.execute(delete(DeviceAuthorization).where(DeviceAuthorization.expires_at <= now))
         current = session.get(DeviceAuthorization, device_code)
         if current is not None and current.expires_at > now:
             raise ValueError("device authorization already exists")

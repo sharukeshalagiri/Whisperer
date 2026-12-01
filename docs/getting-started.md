@@ -69,7 +69,7 @@ Settings › General › Shortcuts lists every action with up to four chords eac
 | View changes | `Alt+O` | `Super+Alt+O` | `Alt+O` |
 | Cancel | `Escape` | `Escape` | `Escape` |
 
-Global shortcuts are opt in and use a native key hook. Wayland sessions and mouse buttons are not supported.
+The dictation shortcuts (hold to talk, hands free and cancel) and modifier-only chords use a native key hook, which loads at startup because those shortcuts are set by default. It watches key presses only to recognise your configured chords; it records nothing and sends nothing anywhere. It does not load while none of those shortcuts is set. Wayland sessions and mouse buttons are not supported.
 
 ## Notetaker
 

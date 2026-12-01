@@ -2,7 +2,7 @@ import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it } from 'vitest'
 
-import { MeetingQuestionPanel, MeetingTextSurface, SafeMeetingMarkdown } from './MeetingDetail'
+import { MeetingAudio, MeetingQuestionPanel, MeetingTextSurface, SafeMeetingMarkdown } from './MeetingDetail'
 import type { Meeting } from './api'
 
 describe('meeting detail presentation safety', () => {
@@ -48,5 +48,15 @@ describe('meeting detail presentation safety', () => {
 
     expect(markup).toMatch(/<textarea[^>]*disabled/u)
     expect((markup.match(/disabled=""/gu) ?? [])).toHaveLength(4)
+  })
+
+  it('plays a resumed meeting part by part and exports every part (audit A12)', () => {
+    const single = renderToStaticMarkup(createElement(MeetingAudio, { id: 'm', parts: 1, onExport: () => undefined }))
+    expect(single).toContain('src="whisperer://local/meeting-audio/m"')
+    expect(single).not.toContain('Part 1 of')
+    expect(single).toContain('>Export audio<')
+    const resumed = renderToStaticMarkup(createElement(MeetingAudio, { id: 'm', parts: 3, onExport: () => undefined }))
+    expect(resumed).toContain('Part 1 of 3')
+    expect(resumed).toContain('Export audio (3 files)')
   })
 })

@@ -39,7 +39,6 @@ function setupState(required: boolean): BootstrapState {
       launchAtLogin: false,
       checkUpdatesAutomatically: false,
       theme: 'dark',
-      retainAudio: false,
       holdToTalk: false,
       showStatusBar: false,
       scratchpadInBar: false,

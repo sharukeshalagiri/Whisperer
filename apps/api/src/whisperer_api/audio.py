@@ -8,7 +8,10 @@ from __future__ import annotations
 
 import io
 from importlib import import_module
-from typing import Any
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
 
 SAMPLE_RATE = 16_000
 _DEFAULT_MAX_SECONDS = 2 * 60 * 60
@@ -27,6 +30,50 @@ _DEMUXERS = {
     "audio/flac": "flac",
     "audio/aac": "aac",
 }
+
+
+WEBM_MAGIC = b"\x1a\x45\xdf\xa3"
+"""The EBML header that starts every WebM (Matroska) file."""
+
+
+def _mpeg_frame(data: bytes) -> bool:
+    """Recognise an MPEG audio or ADTS frame sync: eleven set bits.
+
+    Args:
+        data: The first bytes of an upload.
+
+    Returns:
+        Whether the bytes start with a frame sync.
+    """
+    return len(data) >= 2 and data[0] == 0xFF and data[1] & 0xE0 == 0xE0
+
+
+_SIGNATURES: dict[str, Callable[[bytes], bool]] = {
+    "wav": lambda data: data[:4] == b"RIFF" and data[8:12] == b"WAVE",
+    "matroska": lambda data: data[:4] == WEBM_MAGIC,
+    "ogg": lambda data: data[:4] == b"OggS",
+    "mp3": lambda data: data[:3] == b"ID3" or _mpeg_frame(data),
+    "mov": lambda data: data[4:8] == b"ftyp",
+    "flac": lambda data: data[:4] == b"fLaC",
+    "aac": lambda data: data[:3] == b"ID3" or _mpeg_frame(data),
+}
+
+
+def audio_bytes_match(data: bytes, content_type: str) -> bool:
+    """Check that an upload's first bytes match its declared, accepted audio type.
+
+    A declared ``audio/*`` type alone is not trusted: the bytes must carry that format's
+    signature, so another kind of file is refused before it reaches any speech provider.
+
+    Args:
+        data: The upload, or at least its first 16 bytes.
+        content_type: Declared media type, parameters allowed.
+
+    Returns:
+        Whether the type is accepted and the bytes look like it.
+    """
+    demuxer = _DEMUXERS.get(content_type.lower().split(";", 1)[0].strip())
+    return demuxer is not None and _SIGNATURES[demuxer](data[:16])
 
 
 class AudioDecodeError(ValueError):

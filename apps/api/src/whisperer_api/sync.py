@@ -8,6 +8,7 @@ dictation metric events are immutable, so they are simply combined. Audio never 
 from __future__ import annotations
 
 import hashlib
+from datetime import UTC, datetime
 from typing import TYPE_CHECKING
 from uuid import UUID
 
@@ -16,7 +17,14 @@ from sqlalchemy import select
 from whisperer_api.meeting_models import Meeting
 from whisperer_api.metrics import MetricConflictError
 from whisperer_api.metrics_models import DictationMetric
-from whisperer_api.persistence import DictionaryEntry, Note, SyncTombstone, record_tombstone
+from whisperer_api.persistence import (
+    DictionaryEntry,
+    Note,
+    SyncTombstone,
+    dictionary_tombstone_key,
+    prune_tombstones,
+    record_tombstone,
+)
 from whisperer_api.sync_schemas import (
     SyncDeletion,
     SyncDictionaryEntry,
@@ -27,8 +35,6 @@ from whisperer_api.sync_schemas import (
 )
 
 if TYPE_CHECKING:
-    from datetime import datetime
-
     from sqlalchemy.orm import Session
 
     from whisperer_api.meetings import MeetingService
@@ -118,6 +124,7 @@ class SyncService:
             )
         )
         metrics = session.scalars(select(DictationMetric).where(DictationMetric.user_id == user_id))
+        prune_tombstones(session, user_id, datetime.now(UTC))
         deletions = session.scalars(select(SyncTombstone).where(SyncTombstone.user_id == user_id))
         return SyncSnapshot.model_validate(
             {
@@ -200,7 +207,8 @@ class SyncService:
             if not self._deleted_after(tombstones, "note", str(note.id), note.updated_at):
                 changes += self._merge_note(session, user_id, note)
         for entry in snapshot.dictionary:
-            if not self._deleted_after(tombstones, "dictionary", entry.phrase, entry.updated_at):
+            key = dictionary_tombstone_key(entry.phrase)
+            if not self._deleted_after(tombstones, "dictionary", key, entry.updated_at):
                 changes += self._merge_dictionary(session, user_id, entry)
         for meeting in snapshot.meetings:
             if not self._deleted_after(tombstones, "meeting", str(meeting.id), meeting.updated_at):
@@ -240,10 +248,17 @@ class SyncService:
         """
         record_tombstone(session, user_id, item.kind, item.key, item.deleted_at)
         if item.kind == "dictionary":
-            entry = session.scalar(
-                select(DictionaryEntry).where(
-                    DictionaryEntry.user_id == user_id, DictionaryEntry.phrase == item.key
-                )
+            # Keys are phrase hashes; an older server may still send the phrase itself.
+            key = dictionary_tombstone_key(item.key)
+            entry = next(
+                (
+                    candidate
+                    for candidate in session.scalars(
+                        select(DictionaryEntry).where(DictionaryEntry.user_id == user_id)
+                    )
+                    if dictionary_tombstone_key(candidate.phrase) == key
+                ),
+                None,
             )
             if entry is None or entry.updated_at > item.deleted_at:
                 return 0

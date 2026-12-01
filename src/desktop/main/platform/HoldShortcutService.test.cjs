@@ -179,3 +179,17 @@ test('ordinary typing is never kept, reported or logged', () => {
   assert.equal(service.pressed.size, 0, 'no keycode outlives its key-up');
   assert.deepEqual(logged, []);
 });
+
+test('does not load the native hook when no configured shortcut needs it (audit B9)', () => {
+  const { HoldShortcutService } = loadModule(path.join(__dirname, 'HoldShortcutService.ts'));
+  let loaded = 0;
+  const service = new HoldShortcutService({
+    platform: 'win32',
+    environment: {},
+    isInstalled: () => true,
+    createNative: () => { loaded += 1; return { hook: createHook(), keys: { Space: 57 } }; },
+  });
+
+  assert.deepEqual(service.registerMany([], true), []);
+  assert.equal(loaded, 0);
+});

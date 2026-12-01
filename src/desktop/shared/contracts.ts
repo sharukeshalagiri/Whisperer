@@ -199,8 +199,6 @@ export interface PublicSettings {
   checkUpdatesAutomatically: boolean
   /** The requested light, dark, or operating-system appearance mode. */
   theme: Theme
-  /** Whether locally captured audio is retained after submission. */
-  retainAudio: boolean
   /** Whether the shortcut records only while held. */
   holdToTalk: boolean
   /** Whether the floating status bar is visible while signed in. */
@@ -232,7 +230,6 @@ export type PublicSettingsUpdate = Partial<
     | 'launchAtLogin'
     | 'checkUpdatesAutomatically'
     | 'theme'
-    | 'retainAudio'
     | 'holdToTalk'
     | 'showStatusBar'
     | 'syncAtStartup'
@@ -387,6 +384,8 @@ export interface HistoryEntry {
   status: HistoryStatus
   /** Number of dictionary substitutions applied once by the authoritative transcription service. */
   dictionaryReplacements?: number
+  /** Polish was asked for but the language model failed, so the text is unpolished. */
+  polishSkipped?: boolean
 }
 
 /** Defines audio bytes and metadata accepted by transcription submission. */
@@ -517,6 +516,8 @@ export interface Meeting {
   historyEntryIds: string[]
   /** Whether locally retained or remotely available microphone audio exists. */
   hasAudio: boolean
+  /** How many separate local recordings a resumed meeting has; each plays and exports as its own part. */
+  audioParts?: number
   /** The authoritative transcript, when it has been created or cached. */
   transcript?: string
   /** Optimistic-concurrency revision of the transcript. */
@@ -806,8 +807,6 @@ export interface DesktopApi {
     list(): Promise<HistoryEntry[]>
     /** Deletes one local transcription entry. */
     delete(id: string): Promise<void>
-    /** Deletes all local transcription entries. */
-    clear(): Promise<void>
     /** Copies an entry's display text to the operating-system clipboard. */
     copy(id: string): Promise<void>
   }
@@ -903,7 +902,10 @@ export interface DesktopApi {
     delete(id: string): Promise<void>
     /** Restores built-ins and removes custom definitions. */
     reset(): Promise<TransformDefinition[]>
-    /** Captures the current native selection before the hub takes focus. */
+    /**
+     * Captures the current native selection for a reviewed transform. Development builds only:
+     * acceptance drives the review flow through it, and packaged builds refuse it (audit A19).
+     */
     start(definitionId?: string): Promise<TransformReview>
     /** Generates an explicit non-native text preview for a document surface. */
     preview(input: TransformationInput): Promise<TransformationResult>
@@ -984,8 +986,6 @@ export interface DesktopApi {
   diagnostics: {
     /** Exports redacted diagnostics and returns the selected destination. */
     export(): Promise<DiagnosticsExport>
-    /** Opens the platform diagnostics location. */
-    open(): Promise<void>
   }
   /** Checks the public release feed and opens what it found in the default browser. */
   updates: {

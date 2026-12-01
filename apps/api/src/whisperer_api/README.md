@@ -66,7 +66,7 @@ Meetings are backend owned. Each recording or resumed recording is a segment wit
 
 `meeting_ai.py` sends meeting answers and durable meeting summaries through Pydantic AI to the same OpenAI-compatible language-model endpoint and key as `inference.py`, over its own `httpx2` client. Each call is exactly one model request with a fixed instruction, the complete escaped saved text, no tools, no message history, no retries, an explicit output-token cap and no instrumentation. Plain-text output is stripped and must be non-empty and within its character bound. Provider text never reaches errors or logs. When the language model is off or unconfigured the service is absent, questions return 409 and summaries fail without retrying the provider. Note summaries stay on `InferenceRouter.summarize`.
 
-Inference has two independent providers. Speech is an OpenAI-compatible HTTP endpoint or, on a device, a pinned ONNX catalog model run by onnx-asr. The language model is an HTTP endpoint or off. Remote deployments build both from `GATEWAY_*`, or from the optional `SPEECH_*` and `LLM_*` settings. When the language model is off, polish returns the dictated text unchanged, and summaries, transformations, and meeting questions return 409.
+Inference has two independent providers. Speech is an OpenAI-compatible HTTP endpoint or, on a device, a pinned ONNX catalog model run by onnx-asr. The language model is an HTTP endpoint or off. Remote deployments build both from `GATEWAY_*`, or from the optional `SPEECH_*` and `LLM_*` settings. When the language model is off, polish returns the dictated text unchanged, and summaries, transformations, and meeting questions return 409. On a device, long audio is split into windows at the quietest nearby point (30 s for both catalog models). For Parakeet, `speech_repair.py` reads each window's token start times, finds stretches of at least 3 s that are voiced but produced no tokens, recognizes each stretch again on its own and splices the text back in order; a window without such a gap keeps the model's own text.
 
 `serve-local` runs the API for one desktop on `127.0.0.1` with a SQLite database in the desktop's data directory. The desktop supervises the process. [docs/api-runtime.md](../../../../docs/api-runtime.md#on-device-server) defines the boot protocol.
 
@@ -76,6 +76,7 @@ Text transformations return a proposal only. Acceptance uses the existing note o
 | --- | --- |
 | `main.py` | Composes routes, dependencies, and the meeting worker lifecycle for remote and on-device profiles. |
 | `inference.py` | Independent speech and language-model providers (HTTP, ONNX, off) behind one router. |
+| `speech_repair.py` | Recovers passages a transducer speech model skipped inside a window, by token timestamps and voiced energy. |
 | `meeting_ai.py` | Typed single-request Pydantic AI boundary for meeting answers and summaries. |
 | `audio.py` | Decodes WAV, WebM and other uploads to 16 kHz mono with PyAV, used only by on-device speech. |
 | `model_store.py` | Pinned speech-model catalog with verified, atomic, explicit downloads. |
