@@ -202,6 +202,8 @@ export class HoldShortcutService {
   /** Register configured chords against one native hook, reporting each real outcome. */
   registerMany(bindings: readonly NativeShortcutBinding[], enabled: boolean): ShortcutRegistration[] {
     this.unregister()
+    // Nothing to watch: never load the native module (audit B9).
+    if (!bindings.length) return []
     const capability = this.capability()
     if (!enabled || !capability.granted) return bindings.map(({ accelerator }) => ({
       registered: false, accelerator, reason: !enabled ? 'Hold-to-talk is disabled.' : capability.reason ?? 'Native shortcuts are unavailable.',
