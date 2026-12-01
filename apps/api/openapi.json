@@ -1515,7 +1515,7 @@
       },
       "SyncDeletion": {
         "additionalProperties": false,
-        "description": "Carry one deletion so the other server removes its older copy too.\n\nArgs:\n    kind: Record family.\n    key: Note or meeting UUID, or dictionary phrase.\n    deletedAt: Deletion timestamp; a copy changed after it survives.",
+        "description": "Carry one deletion so the other server removes its older copy too.\n\nArgs:\n    kind: Record family.\n    key: Note or meeting UUID, or ``sha256:`` and the dictionary phrase's hash; a plain\n        phrase from an older server is accepted and hashed.\n    deletedAt: Deletion timestamp; a copy changed after it survives.",
         "properties": {
           "deletedAt": {
             "format": "date-time",

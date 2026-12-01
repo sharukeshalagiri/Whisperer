@@ -1148,7 +1148,8 @@ export type SpeechModelResponse = {
  *
  * Args:
  * kind: Record family.
- * key: Note or meeting UUID, or dictionary phrase.
+ * key: Note or meeting UUID, or ``sha256:`` and the dictionary phrase's hash; a plain
+ * phrase from an older server is accepted and hashed.
  * deletedAt: Deletion timestamp; a copy changed after it survives.
  */
 export type SyncDeletion = {

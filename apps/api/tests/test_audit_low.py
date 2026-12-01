@@ -253,3 +253,74 @@ def test_a_meeting_finished_with_the_language_model_off_queues_no_summary(
     regenerate = client.post(f"/v1/meetings/{meeting_id}/summary/regenerate", headers=owner)
     assert regenerate.status_code == 409
     assert regenerate.json()["detail"] == "Language model is off."
+
+
+def test_dictionary_tombstones_keep_no_phrase_and_old_ones_are_pruned(
+    two_users: tuple[TestClient, Any, dict[str, str], dict[str, str]],  # noqa: F811
+) -> None:
+    """D6: a deleted phrase is remembered only as a hash, and year-old tombstones go."""
+    from whisperer_api.persistence import SyncTombstone, dictionary_tombstone_key
+
+    client, dependencies, owner, _ = two_users
+    entry = client.post(
+        "/v1/dictionary", headers=owner, json={"phrase": "secret project", "replacement": "X"}
+    ).json()
+    assert client.delete(f"/v1/dictionary/{entry['id']}", headers=owner).status_code == 204
+    deletions = client.get("/v1/sync", headers=owner).json()["deletions"]
+    assert [item["key"] for item in deletions] == [dictionary_tombstone_key("secret project")]
+    assert "secret project" not in str(deletions)
+
+    # An older server still sends the phrase itself; it is matched and stored hashed.
+    kept = client.post(
+        "/v1/dictionary", headers=owner, json={"phrase": "acme", "replacement": "ACME"}
+    ).json()
+    snapshot = client.get("/v1/sync", headers=owner).json()
+    snapshot["dictionary"] = []
+    snapshot["deletions"] = [
+        {"kind": "dictionary", "key": "acme", "deletedAt": "2099-01-01T00:00:00Z"}
+    ]
+    assert client.post("/v1/sync", headers=owner, json=snapshot).status_code == 200
+    listed = client.get("/v1/dictionary", headers=owner).json()["items"]
+    assert all(item["id"] != kept["id"] for item in listed)
+
+    with next(dependencies.database.session()) as session:
+        keys = {row.key for row in session.query(SyncTombstone).all()}
+        assert "acme" not in keys
+        assert dictionary_tombstone_key("acme") in keys
+        user_id = session.query(SyncTombstone).first().user_id
+        session.add(
+            SyncTombstone(
+                user_id=user_id,
+                kind="note",
+                key=str(uuid4()),
+                deleted_at=dependencies.clock.now() - timedelta(days=400),
+            )
+        )
+        session.commit()
+    remaining = client.get("/v1/sync", headers=owner).json()["deletions"]
+    assert all(item["kind"] == "dictionary" for item in remaining)
+
+
+def test_an_upgrade_hashes_phrases_kept_by_earlier_versions(tmp_path: Path) -> None:
+    """D6: tombstones written before this change lose their phrase at the next start."""
+    from datetime import UTC, datetime
+
+    from whisperer_api.persistence import SyncTombstone, User, dictionary_tombstone_key
+
+    database = Database(f"sqlite:///{tmp_path / 'u.sqlite3'}")
+    database.create_schema()
+    with next(database.session()) as session:
+        user = User(issuer="i", subject="s", created_at=datetime.now(UTC))
+        session.add(user)
+        session.flush()
+        session.add(
+            SyncTombstone(
+                user_id=user.id, kind="dictionary", key="old phrase", deleted_at=datetime.now(UTC)
+            )
+        )
+        session.commit()
+    database.create_schema()
+    with next(database.session()) as session:
+        assert [row.key for row in session.query(SyncTombstone).all()] == [
+            dictionary_tombstone_key("old phrase")
+        ]
