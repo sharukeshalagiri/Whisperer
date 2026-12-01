@@ -18,6 +18,7 @@ from uuid import UUID, uuid4
 
 from sqlalchemy import and_, func, or_, select, update
 
+from whisperer_api.inference import LLM_OFF_MESSAGE
 from whisperer_api.meeting_models import Meeting, MeetingSegment
 from whisperer_api.persistence import record_tombstone
 
@@ -677,7 +678,8 @@ class MeetingService:
             "revision": Meeting.revision + 1,
             "updated_at": now,
         }
-        if not active_count:
+        # With the language model off a summary could only fail, so none is queued (A16).
+        if not active_count and self._summarizer is not None:
             values.update(
                 summary_status=_PENDING,
                 summary_attempts=0,
@@ -709,6 +711,8 @@ class MeetingService:
             MeetingConflictError: If capture is still open or segments remain active.
         """
         meeting = self._owned_meeting(session, user_id, str(meeting_id))
+        if self._summarizer is None:
+            raise MeetingConflictError(LLM_OFF_MESSAGE)
         if meeting.ended_at is None or self._active_segment_count(session, meeting.id):
             raise MeetingConflictError("Finish processing audio before generating a summary.")
         meeting.summary_status = _PENDING
@@ -1800,7 +1804,7 @@ class MeetingService:
         meeting.transcript_status = (
             _FAILED if self._failed_segment_count(session, meeting.id) else _COMPLETE
         )
-        if meeting.summary_status == _IDLE:
+        if meeting.summary_status == _IDLE and self._summarizer is not None:
             meeting.summary_status = _PENDING
             meeting.summary_attempts = 0
             meeting.summary_retry_at = None

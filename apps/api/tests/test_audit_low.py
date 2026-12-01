@@ -232,3 +232,24 @@ def test_the_response_says_when_polish_was_skipped(
     assert skipped.json()["polishSkipped"] is True
     unpolished = client.post("/v1/transcriptions", headers=owner, files=upload)
     assert unpolished.json()["polishSkipped"] is False
+
+
+def test_a_meeting_finished_with_the_language_model_off_queues_no_summary(
+    two_users: tuple[TestClient, Any, dict[str, str], dict[str, str]],  # noqa: F811
+) -> None:
+    """A16: no summary job is queued only to fail; asking for one says the model is off."""
+    client, dependencies, owner, _ = two_users
+    dependencies.meetings._summarizer = None
+    meeting_id = str(uuid4())
+    client.post(
+        "/v1/meetings",
+        headers=owner,
+        json={"id": meeting_id, "title": "t", "startedAt": "2026-11-01T00:00:00Z"},
+    )
+    finished = client.post(f"/v1/meetings/{meeting_id}/finish", headers=owner)
+    assert finished.status_code == 200, finished.text
+    assert finished.json()["summaryStatus"] == "idle"
+    assert finished.json()["error"] is None
+    regenerate = client.post(f"/v1/meetings/{meeting_id}/summary/regenerate", headers=owner)
+    assert regenerate.status_code == 409
+    assert regenerate.json()["detail"] == "Language model is off."
