@@ -30,6 +30,8 @@ if TYPE_CHECKING:
 
 LLM_OFF_MESSAGE = "Language model is off."
 _TEST_SAMPLES = 8_000
+_WARM_SAMPLES = 16_000
+"""One second of 16 kHz silence, run once after the model loads."""
 
 
 class LanguageModelOffError(RuntimeError):
@@ -626,8 +628,31 @@ class OnnxSpeechProvider:
             self._emit("missing", "The speech model is not downloaded.")
             return
         try:
-            await self._ensure_loaded()
+            recognizer = await self._ensure_loaded()
         except SpeechUnavailableError:
+            return
+        await self._warm(recognizer)
+
+    async def _warm(self, recognizer: Recognizer) -> None:
+        """Run one second of silence through the dictation path so the first dictation is fast.
+
+        ONNX Runtime allocates and optimizes on its first inference, which made the first
+        Parakeet dictation of a session take more than twice the median (#20). This uses only
+        the installed model and downloads nothing. A failure here is ignored: the next real
+        recording loads and reports problems as usual.
+
+        Args:
+            recognizer: Loaded model.
+
+        Returns:
+            None.
+        """
+        try:
+            numpy = import_module("numpy")
+            silence = numpy.zeros(_WARM_SAMPLES, dtype=numpy.float32)
+            async with self._run_lock:
+                await asyncio.to_thread(self._recognize, recognizer, silence, None)
+        except Exception:  # Warm-up is best effort; real use reports errors.
             return
 
     async def reload(self) -> None:
