@@ -3815,6 +3815,7 @@
             "name": "verifier_challenge",
             "required": true,
             "schema": {
+              "pattern": "^[A-Za-z0-9_-]{43}$",
               "title": "Verifier Challenge",
               "type": "string"
             }
@@ -19693,6 +19694,7 @@
             "name": "durationMs",
             "required": true,
             "schema": {
+              "maximum": 21600000,
               "minimum": 0,
               "title": "Durationms",
               "type": "integer"

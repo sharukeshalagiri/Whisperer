@@ -12,6 +12,7 @@ from uuid import uuid4
 from sqlalchemy import (
     Boolean,
     DateTime,
+    Engine,
     ForeignKey,
     String,
     Text,
@@ -370,10 +371,20 @@ class Database:
         Args:
             url: SQLAlchemy URL for the new API database.
         """
-        self._engine = create_engine(url, future=True)
+        # Bound values can hold note or transcript text; keep them out of errors and logs (D7).
+        self._engine = create_engine(url, future=True, hide_parameters=True)
         if self._engine.dialect.name == "sqlite":
             event.listen(self._engine, "connect", self._configure_sqlite)
         self._sessions = sessionmaker(self._engine, expire_on_commit=False)
+
+    @property
+    def engine(self) -> Engine:
+        """The SQLAlchemy engine, for inspection.
+
+        Returns:
+            The engine every session uses.
+        """
+        return self._engine
 
     @staticmethod
     def _configure_sqlite(connection: _SqliteConnection, _: object) -> None:

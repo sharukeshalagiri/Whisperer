@@ -119,7 +119,7 @@ class FakeGateway:
         Returns:
             Deterministic raw text.
         """
-        assert audio == b"audio"
+        assert audio == b"\x1a\x45\xdf\xa3audio"
         assert filename == "clip.webm"
         assert content_type == "audio/webm"
         assert language is None
@@ -251,7 +251,7 @@ def test_oidc_device_resource_and_logout_flow(tmp_path: Path) -> None:
         transcript = client.post(
             "/v1/transcriptions",
             headers=headers,
-            files={"file": ("clip.webm", b"audio", "audio/webm")},
+            files={"file": ("clip.webm", b"\x1a\x45\xdf\xa3audio", "audio/webm")},
             data={"polish": "false"},
         )
         assert transcript.status_code == 200

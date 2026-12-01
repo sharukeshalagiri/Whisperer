@@ -879,7 +879,7 @@ def test_dictionary_counts_whole_words_once(backend: Any) -> None:
     response = client.post(
         "/v1/transcriptions",
         headers=headers,
-        files={"file": ("dictation.webm", b"segment-one", "audio/webm")},
+        files={"file": ("dictation.webm", b"\x1a\x45\xdf\xa3segment-one", "audio/webm")},
     )
     assert response.status_code == 200
     assert response.json()["text"] == "Hello One"
