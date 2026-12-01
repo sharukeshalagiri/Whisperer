@@ -71,6 +71,7 @@ import { RecordingCoordinator } from './runtime/RecordingCoordinator';
 import { applyRecordingPhaseReport } from './runtime/RecordingPhaseReport';
 import { TransformCoordinator } from './runtime/TransformCoordinator';
 import { channelAllowed, windowRoleForRoute, type WindowRole } from './runtime/ChannelAccess';
+import { dataDirectoryOverride } from './runtime/DataDirectory';
 import { SenderGuard } from './runtime/SenderGuard';
 import { installWebContentsGuard } from './runtime/WebContentsGuard';
 import { clampOverlayBounds, dockOverlayBounds, dockOverlayWindowBounds, nearestOverlayDockEdge, parseOverlayDockEdge, type OverlayBounds, type OverlayPosition } from './runtime/OverlayGeometry';
@@ -2305,9 +2306,11 @@ function isUnauthorized(error: unknown): boolean {
   return Boolean(error && typeof error === 'object' && 'status' in error && (error as { status?: unknown }).status === 401);
 }
 
-if (process.env.WHISPERER_DESKTOP_DATA_DIR) {
-  mkdirSync(process.env.WHISPERER_DESKTOP_DATA_DIR, { recursive: true, mode: 0o700 });
-  app.setPath('userData', process.env.WHISPERER_DESKTOP_DATA_DIR);
+// A test or benchmark profile; anything but a plain absolute local folder is ignored (audit B8).
+const dataDirectory = dataDirectoryOverride(process.env.WHISPERER_DESKTOP_DATA_DIR, process.platform);
+if (dataDirectory) {
+  mkdirSync(dataDirectory, { recursive: true, mode: 0o700 });
+  app.setPath('userData', dataDirectory);
 }
 
 // Every session, including the API and update partitions, must not download spellchecker dictionaries.
