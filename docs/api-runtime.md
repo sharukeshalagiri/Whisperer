@@ -27,7 +27,7 @@ API authorization resolves the local user from the application's revocable beare
 
 `POST /v1/transcriptions` accepts bounded multipart audio and returns an inference result without creating a server transcript row. Existing result fields remain available. `dictionaryReplacements` reports the actual substitution count.
 
-The dictionary remains in a backend table associated with each user. Substitutions run once after optional polish, use word boundaries and longest matches, and do not reprocess inserted text. The desktop applies spoken snippets locally after the result returns. Meeting transcription, summaries and general text transformations never consult the dictionary.
+The dictionary remains in a backend table associated with each user. Substitutions run once, before optional polish, use word boundaries and longest matches, and do not reprocess inserted text. The desktop applies spoken snippets locally after the result returns. Meeting transcription, summaries and general text transformations never consult the dictionary.
 
 Historical server transcript routes remain compatibility surfaces while clients migrate. They must not become the new desktop history source. Previously stored rows are not erased by schema initialization.
 
