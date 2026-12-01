@@ -58,7 +58,12 @@ export class MeetingSyncService {
   public async sync(): Promise<void> {
     const scope = this.scopeToken();
     if (!scope) return;
-    if (this.flight?.scope === scope) return this.flight.promise;
+    if (this.flight?.scope === scope) {
+      // The run in flight may be past its outbox phase; work queued since then gets one more pass.
+      await this.flight.promise;
+      if (this.store.listOutbox().length > 0 && this.currentScope(scope) && !this.flight) await this.sync();
+      return;
+    }
     const promise = this.flush(scope);
     this.flight = { scope, promise };
     try { await promise; }

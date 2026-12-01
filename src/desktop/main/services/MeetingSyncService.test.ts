@@ -65,6 +65,21 @@ describe('MeetingSyncService', () => {
     expect(store.listMeetingSegments('meeting')[0]!.status).toBe('synced');
   });
 
+  test('a sync that joins a run in its listing phase still delivers work queued meanwhile', async () => {
+    const { store, service, api } = fixture();
+    store.saveMeeting({ id: 'meeting', title: 'Meeting', createdAt: Date.parse(remote.startedAt), durationMs: 0, transcript: '', summary: '', status: 'complete', revision: 1 });
+    let release!: () => void;
+    api.listMeetings.mockImplementationOnce(() => new Promise<ApiMeeting[]>((resolve) => { release = () => resolve([remote]); }));
+    const first = service.sync();
+    await vi.waitFor(() => expect(api.listMeetings).toHaveBeenCalledTimes(1));
+    service.queueMetadata({ id: 'meeting', title: 'Renamed meeting', revision: 1 });
+    const second = service.sync();
+    release();
+    await Promise.all([first, second]);
+    expect(api.patchMeeting).toHaveBeenCalledTimes(1);
+    expect(store.listOutbox()).toEqual([]);
+  });
+
   test('does not cache a late response or acknowledge work in a replacement account', async () => {
     const { store, service, api, changeScope } = fixture();
     let finish!: (meeting: ApiMeeting) => void;
