@@ -168,11 +168,33 @@ function isBundleId(value: string): boolean {
   return /^[A-Za-z0-9.-]{1,255}$/.test(value);
 }
 
+const DEFAULT_WINDOWS_ROOT = 'C:\\Windows';
+
+/**
+ * Return the absolute path of the built-in Windows PowerShell.
+ *
+ * Starting `powershell.exe` by name lets an earlier PATH entry or the working directory supply
+ * the executable, and that program would inherit whatever OS permissions Whisperer holds. The
+ * Windows directory comes from `SystemRoot` only when it is a plain absolute drive path.
+ */
+export function windowsPowerShellPath(environment: Readonly<Record<string, string | undefined>>): string {
+  const configured = environment.SystemRoot ?? environment.SYSTEMROOT ?? environment.systemroot;
+  const root = configured && /^[A-Za-z]:\\[^"<>|?*;%]*$/.test(configured) && !configured.includes('..')
+    ? configured.replace(/\\+$/, '')
+    : DEFAULT_WINDOWS_ROOT;
+  return `${root}\\System32\\WindowsPowerShell\\v1.0\\powershell.exe`;
+}
+
 /** Provide safe main-process adapters for permissions, focus capture, insertion and shortcuts. */
 export class PlatformService {
   /** Clipboard text an X11 selection capture displaced, restored after the next paste. */
   private pendingX11Restore: { text: string; at: number } | null = null;
   private registeredShortcut: string | null = null;
+
+  /** The absolute System32 PowerShell, never resolved through PATH. */
+  private powerShell(): string {
+    return windowsPowerShellPath(this.dependencies.environment);
+  }
   /** Last observed System Events consent; null until probed so startup never triggers a prompt. */
   private automationGranted: boolean | null = null;
 
@@ -376,7 +398,7 @@ export class PlatformService {
     if (!target || target.platform !== this.dependencies.platform || !this.isValidTarget(target)) return false;
     try {
       if (target.platform === 'win32') {
-        const output = await this.dependencies.execute('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', WINDOWS_RESTORE], {
+        const output = await this.dependencies.execute(this.powerShell(), ['-NoProfile', '-NonInteractive', '-Command', WINDOWS_RESTORE], {
           timeout: 5000, shell: false, windowsHide: true, env: { ...this.dependencies.environment, WHISPERER_TARGET_HWND: target.hwnd },
         });
         return outputLines(output.stdout).includes('sent');
@@ -405,7 +427,7 @@ export class PlatformService {
     if (!(await this.insertionCapability()).available || !await this.isStillFocused(target)) return false;
     try {
       if (target.platform === 'win32') {
-        const output = await this.dependencies.execute('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', WINDOWS_SELECT_ALL], {
+        const output = await this.dependencies.execute(this.powerShell(), ['-NoProfile', '-NonInteractive', '-Command', WINDOWS_SELECT_ALL], {
           timeout: 5000, shell: false, windowsHide: true,
           env: { ...this.dependencies.environment, WHISPERER_TARGET_HWND: target.hwnd, WHISPERER_TARGET_PID: target.processId },
         });
@@ -520,7 +542,7 @@ export class PlatformService {
     const capability = await this.insertionCapability();
     if (!capability.available) throw new Error(capability.reason ?? INSERTION_UNAVAILABLE);
     if (this.dependencies.platform === 'win32') {
-      await this.dependencies.execute('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', WINDOWS_ENTER], { timeout: 5000, shell: false, windowsHide: true });
+      await this.dependencies.execute(this.powerShell(), ['-NoProfile', '-NonInteractive', '-Command', WINDOWS_ENTER], { timeout: 5000, shell: false, windowsHide: true });
     } else if (this.dependencies.platform === 'darwin') {
       await this.dependencies.execute('/usr/bin/osascript', ['-e', MAC_ENTER], { timeout: 4000, shell: false });
     } else {
@@ -672,7 +694,7 @@ export class PlatformService {
 
   /** Capture a Windows handle and owning process using a fixed PowerShell program. */
   private async captureWindowsTarget(): Promise<WindowsTarget | null> {
-    const output = await this.dependencies.execute('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', WINDOWS_CAPTURE], { timeout: 5000, shell: false, windowsHide: true });
+    const output = await this.dependencies.execute(this.powerShell(), ['-NoProfile', '-NonInteractive', '-Command', WINDOWS_CAPTURE], { timeout: 5000, shell: false, windowsHide: true });
     const [hwnd, processId] = outputLines(output.stdout);
     return hwnd && processId && isDecimal(hwnd) && isDecimal(processId) ? { platform: 'win32', hwnd, processId } : null;
   }
@@ -726,7 +748,7 @@ export class PlatformService {
     if (!await this.isStillFocused(reviewTarget)) return false;
     try {
       if (target.platform === 'win32') {
-        const output = await this.dependencies.execute('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', WINDOWS_RESTORE], {
+        const output = await this.dependencies.execute(this.powerShell(), ['-NoProfile', '-NonInteractive', '-Command', WINDOWS_RESTORE], {
           timeout: 5000,
           shell: false,
           windowsHide: true,
@@ -772,7 +794,7 @@ export class PlatformService {
   /** Send a copy command to a verified target without allowing mutable foreground focus to choose it. */
   private async sendCopy(target: CaptureTarget): Promise<boolean> {
     if (target.platform === 'win32') {
-      const output = await this.dependencies.execute('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', WINDOWS_COPY], {
+      const output = await this.dependencies.execute(this.powerShell(), ['-NoProfile', '-NonInteractive', '-Command', WINDOWS_COPY], {
         timeout: 5000,
         shell: false,
         windowsHide: true,
@@ -790,7 +812,7 @@ export class PlatformService {
   /** Send the OS-specific paste after focus comparison, without a shell or code interpolation. */
   private async sendPaste(target: CaptureTarget): Promise<boolean> {
     if (target.platform === 'win32') {
-      const output = await this.dependencies.execute('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', WINDOWS_PASTE], {
+      const output = await this.dependencies.execute(this.powerShell(), ['-NoProfile', '-NonInteractive', '-Command', WINDOWS_PASTE], {
         timeout: 5000,
         shell: false,
         windowsHide: true,

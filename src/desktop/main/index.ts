@@ -70,7 +70,9 @@ import { localAssetType, resolveLocalAsset } from './runtime/LocalAssetResolver'
 import { RecordingCoordinator } from './runtime/RecordingCoordinator';
 import { applyRecordingPhaseReport } from './runtime/RecordingPhaseReport';
 import { TransformCoordinator } from './runtime/TransformCoordinator';
+import { channelAllowed, windowRoleForRoute, type WindowRole } from './runtime/ChannelAccess';
 import { SenderGuard } from './runtime/SenderGuard';
+import { installWebContentsGuard } from './runtime/WebContentsGuard';
 import { clampOverlayBounds, dockOverlayBounds, dockOverlayWindowBounds, nearestOverlayDockEdge, parseOverlayDockEdge, type OverlayBounds, type OverlayPosition } from './runtime/OverlayGeometry';
 import { overlayHoverActions, overlayPresentation, overlayWindowLayout, TRANSFORM_POPUP_SIZES, TRANSFORM_POPUP_TIMEOUT_MS, type OverlayDockEdge } from '../shared/overlay';
 import { expandSpokenSnippets } from './runtime/SnippetExpander';
@@ -172,6 +174,8 @@ class DesktopMainRuntime {
   private readonly noteIdAliases = new Map<string, string>();
   private readonly windows = new Set<BrowserWindow>();
   private readonly senderGuard = new SenderGuard(() => [...this.windows].map((window) => window.webContents));
+  /** Each owned window's role, which decides the IPC channels it may use (audit B4). */
+  private readonly windowRoles = new WeakMap<Electron.WebContents, WindowRole | null>();
   private readonly recordingCoordinator = new RecordingCoordinator();
   private readonly logger: Logger;
   private readonly settings: SettingsService;
@@ -447,10 +451,13 @@ class DesktopMainRuntime {
         preload: join(__dirname, '..', 'preload', 'index.js'),
         sandbox: true,
         webSecurity: true,
+        // DevTools in an app holding Accessibility or input permissions is a control channel (audit B6).
+        devTools: !app.isPackaged,
       },
       ...options,
     });
     this.windows.add(window);
+    this.windowRoles.set(window.webContents, windowRoleForRoute(route));
     const contentsId = window.webContents.id;
     window.on('closed', () => {
       this.windows.delete(window);
@@ -1405,6 +1412,10 @@ class DesktopMainRuntime {
       if (!event.senderFrame || !this.senderGuard.allows({ sender: event.sender, senderFrame: event.senderFrame })) {
         return { ok: false, error: { code: 'FORBIDDEN', message: 'This frame cannot use desktop controls.' } };
       }
+      // Each window reaches only the controls it uses (audit B4).
+      if (!channelAllowed(this.windowRoles.get(event.sender), channel)) {
+        return { ok: false, error: { code: 'FORBIDDEN', message: 'This window cannot use that control.' } };
+      }
       try {
         const parsed = IPC_RUNTIME_SPECS[channel].request.parse(payload);
         const result = await operation(parsed as never, event);
@@ -2301,6 +2312,8 @@ if (process.env.WHISPERER_DESKTOP_DATA_DIR) {
 
 // Every session, including the API and update partitions, must not download spellchecker dictionaries.
 configureSpellCheckerForAllSessions(app, process.platform);
+// Navigation, redirects, pop-ups and webviews are denied for every web contents, owned windows included (audit B5, B6).
+installWebContentsGuard(app, { allowDevTools: !app.isPackaged });
 
 const hasSingleInstanceLock = app.requestSingleInstanceLock();
 if (!hasSingleInstanceLock) app.quit();
