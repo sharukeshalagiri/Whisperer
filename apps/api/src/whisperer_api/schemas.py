@@ -399,6 +399,7 @@ class TranscriptResponse(StrictModel):
         language: Optional spoken language tag.
         createdAt: Creation timestamp.
         dictionaryReplacements: Number of substitutions applied before polish.
+        polishSkipped: Polish was asked for but failed, so ``text`` is unpolished.
     """
 
     id: UUID
@@ -407,6 +408,7 @@ class TranscriptResponse(StrictModel):
     language: str | None
     created_at: datetime = Field(serialization_alias="createdAt")
     dictionary_replacements: int = Field(default=0, serialization_alias="dictionaryReplacements")
+    polish_skipped: bool = Field(default=False, serialization_alias="polishSkipped")
 
 
 class TranscriptListResponse(StrictModel):

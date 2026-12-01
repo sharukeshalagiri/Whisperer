@@ -330,7 +330,7 @@ export function MeetingDetail({
 
     <details className="ui-meeting-audio-details">
       <summary><FileAudio aria-hidden="true" size={16} />Recording and audio</summary>
-      {current.hasAudio ? <div><audio className="ui-meeting-audio" controls preload="metadata" src={`whisperer://local/meeting-audio/${encodeURIComponent(current.id)}`}>Your desktop cannot play this local recording.</audio><button className="ui-button" type="button" onClick={onExport}>Export audio</button></div> : <p>No local audio is attached to this meeting.</p>}
+      {current.hasAudio ? <MeetingAudio id={current.id} onExport={onExport} parts={current.audioParts ?? 1} /> : <p>No local audio is attached to this meeting.</p>}
     </details>
 
     <footer className="ui-meeting-workspace__footer">
@@ -463,4 +463,26 @@ export function CaptureTitleDialog({ title, onChange, onCancel, onStart }: { tit
 /** Edits a persisted meeting name without offering an unsupported metadata-only note. */
 export function RenameMeetingDialog({ form, isSaving, onCancel, onChange, onSubmit }: { form: { meeting: Meeting; title: string }; isSaving: boolean; onCancel: () => void; onChange: (title: string) => void; onSubmit: (event: FormEvent<HTMLFormElement>) => Promise<void> }): React.JSX.Element {
   return <div className="ui-modal-backdrop" role="presentation"><form className="ui-dialog" aria-labelledby="rename-meeting-dialog" aria-modal="true" role="dialog" onSubmit={(event) => void onSubmit(event)}><header className="ui-dialog__header"><div><h2 id="rename-meeting-dialog">Rename note</h2></div><button className="ui-icon-button" type="button" aria-label="Close" onClick={onCancel}><X aria-hidden="true" size={18} /></button></header><label htmlFor="rename-meeting-title">Meeting title</label><input autoFocus id="rename-meeting-title" value={form.title} onChange={(event) => onChange(event.target.value)} /><footer className="ui-dialog__actions"><button className="ui-button" type="button" onClick={onCancel}>Cancel</button><button className="ui-button ui-button--dark" type="submit" disabled={isSaving || !form.title.trim()}>{isSaving ? 'Saving…' : 'Save'}</button></footer></form></div>
+}
+
+/**
+ * Plays a meeting's local recording. A resumed meeting has one recording per part; they play one
+ * after another and export as separate files, because joining them would corrupt the audio (audit A12).
+ */
+export function MeetingAudio({ id, parts, onExport }: { id: string; parts: number; onExport: () => void }): React.JSX.Element {
+  const [part, setPart] = useState(0)
+  const [autoplay, setAutoplay] = useState(false)
+  useEffect(() => { setPart(0); setAutoplay(false) }, [id, parts])
+  const total = Math.max(1, parts)
+  const source = `whisperer://local/meeting-audio/${encodeURIComponent(id)}${part > 0 ? `?part=${part}` : ''}`
+  return <div>
+    {/* key restarts the element on a new part; autoplay continues a part that ended. */}
+    <audio autoPlay={autoplay} className="ui-meeting-audio" controls key={source} onEnded={() => { if (part + 1 < total) { setAutoplay(true); setPart(part + 1) } }} preload="metadata" src={source}>Your desktop cannot play this local recording.</audio>
+    {total > 1 ? <div className="ui-meeting-audio-parts">
+      <button aria-label="Previous part" className="ui-icon-button" disabled={part === 0} onClick={() => { setAutoplay(false); setPart(part - 1) }} type="button"><ChevronLeft aria-hidden="true" size={16} /></button>
+      <span>Part {part + 1} of {total}</span>
+      <button aria-label="Next part" className="ui-icon-button" disabled={part + 1 >= total} onClick={() => { setAutoplay(false); setPart(part + 1) }} type="button"><ChevronRight aria-hidden="true" size={16} /></button>
+    </div> : null}
+    <button className="ui-button" type="button" onClick={onExport}>{total > 1 ? `Export audio (${total} files)` : 'Export audio'}</button>
+  </div>
 }

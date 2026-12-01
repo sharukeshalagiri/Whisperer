@@ -22,7 +22,6 @@ export function DictionaryScreen(): React.JSX.Element {
   const { error: loadError, isLoading, items, reload, setItems } = useContentList(listDictionary)
   const [form, setForm] = useState<DictionaryForm | undefined>()
   const [query, setQuery] = useState('')
-  const [scope, setScope] = useState<'all' | 'personal'>('all')
   const [searchOpen, setSearchOpen] = useState(false)
   const [sortOrder, setSortOrder] = useState<SortOrder>('recent')
   const [error, setError] = useState<string | undefined>()
@@ -101,9 +100,8 @@ export function DictionaryScreen(): React.JSX.Element {
         </button>
       </header>
       <section className="ui-dictionary__workspace" aria-label="Personal dictionary">
-        <div className="ui-tabs" role="tablist" aria-label="Dictionary scope">
-          <button className={scope === 'all' ? 'is-active' : ''} role="tab" type="button" aria-selected={scope === 'all'} onClick={() => setScope('all')}>All</button>
-          <button className={scope === 'personal' ? 'is-active' : ''} role="tab" type="button" aria-selected={scope === 'personal'} onClick={() => setScope('personal')}>Personal</button>
+        {/* Every entry is your own, so there are no All/Personal tabs to filter (audit A17). */}
+        <div className="ui-tabs" role="toolbar" aria-label="Dictionary tools">
           <div className="ui-tabs__actions">
             {searchOpen ? <label className="ui-tabs__search" htmlFor="dictionary-search">
               <Search aria-hidden="true" size={16} />

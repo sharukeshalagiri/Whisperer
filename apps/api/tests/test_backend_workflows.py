@@ -264,7 +264,8 @@ def completed_meeting(client: TestClient, headers: dict[str, str]) -> tuple[str,
     """
     identifier = meeting(client, headers)
     assert upload(client, headers, identifier, str(uuid4())).status_code == 201
-    assert client.post(f"/v1/meetings/{identifier}/finish", headers=headers).status_code == 200
+    response = client.post(f"/v1/meetings/{identifier}/finish", headers=headers)
+    assert response.status_code == 200
     return identifier, wait_meeting(client, headers, identifier, "summaryStatus", "complete")
 
 
@@ -491,8 +492,10 @@ def test_meeting_resume_edit_regenerate_and_audio(backend: Any) -> None:
     regenerated = wait_meeting(client, headers, identifier, "summaryStatus", "complete")
     assert regenerated["summary"] == "Summary of User edit\n\nhello two"
     assert client.get("/v1/metrics", headers=headers).json()["dictationCount"] == 0
-    assert client.delete(f"/v1/meetings/{identifier}", headers=other).status_code == 404
-    assert client.delete(f"/v1/meetings/{identifier}", headers=headers).status_code == 204
+    response = client.delete(f"/v1/meetings/{identifier}", headers=other)
+    assert response.status_code == 404
+    response = client.delete(f"/v1/meetings/{identifier}", headers=headers)
+    assert response.status_code == 204
     assert client.get(f"/v1/meetings/{identifier}/audio", headers=headers).status_code == 404
 
 
@@ -540,7 +543,8 @@ def test_transformations_are_review_only_and_owner_scoped(backend: Any) -> None:
     transformed = client.post("/v1/text-transformations", headers=headers, json=body)
     assert transformed.status_code == 200, transformed.text
     assert transformed.json()["sourceRevision"] == 1
-    assert client.post("/v1/text-transformations", headers=other, json=body).status_code == 404
+    response = client.post("/v1/text-transformations", headers=other, json=body)
+    assert response.status_code == 404
     assert (
         client.post(
             "/v1/text-transformations", headers=headers, json={**body, "sourceRevision": 0}
@@ -805,7 +809,8 @@ def test_profile_refresh_and_account_erasure(backend: Any) -> None:
     client.post(
         "/v1/notes", headers=headers, json={"title": "Private note", "content": "Synthetic"}
     )
-    assert client.delete("/v1/me", headers=headers).status_code == 204
+    response = client.delete("/v1/me", headers=headers)
+    assert response.status_code == 204
     assert client.get("/v1/me", headers=headers).status_code == 401
     assert client.get("/v1/me", headers=other).status_code == 200
     assert client.get(f"/v1/meetings/{identifier}", headers=other).status_code == 404
@@ -879,7 +884,7 @@ def test_dictionary_counts_whole_words_once(backend: Any) -> None:
     response = client.post(
         "/v1/transcriptions",
         headers=headers,
-        files={"file": ("dictation.webm", b"segment-one", "audio/webm")},
+        files={"file": ("dictation.webm", b"\x1a\x45\xdf\xa3segment-one", "audio/webm")},
     )
     assert response.status_code == 200
     assert response.json()["text"] == "Hello One"

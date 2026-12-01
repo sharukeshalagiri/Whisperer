@@ -1,6 +1,6 @@
 import { createHmac } from 'node:crypto';
 import { EventEmitter } from 'node:events';
-import { mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { PassThrough } from 'node:stream';
@@ -244,6 +244,26 @@ describe('LocalServerService', () => {
     await until(h, 'ready');
     h.children[0]!.event({ event: 'model', status: 'downloading', completedBytes: 512, totalBytes: 2048, message: 'Downloading model…' });
     await vi.waitFor(() => expect(h.service.status().speech).toMatchObject({ status: 'downloading', progress: { completedBytes: 512, totalBytes: 2048 } }));
+  });
+
+  test('an automatic restart that cannot write its launch config fails without keeping the old port (audit E13)', async () => {
+    const h = harness();
+    void h.service.start();
+    await vi.waitFor(() => expect(h.children).toHaveLength(1));
+    await boot(h);
+    await until(h, 'ready');
+    expect(h.service.status().port).toBe(43123);
+    // The data folder becomes unusable, so the restart cannot write local.json.
+    const data = join(h.directory, 'data');
+    rmSync(data, { recursive: true, force: true });
+    writeFileSync(data, 'not a folder');
+    h.children.at(-1)!.exit(1);
+    expect(h.service.status()).toMatchObject({ port: null });
+    expect(h.service.status().state).not.toBe('ready');
+    await until(h, 'failed');
+    expect(h.service.status()).toMatchObject({ port: null, canRetry: true, message: expect.stringContaining('launch settings') });
+    expect(h.service.connection()).toBeNull();
+    expect(h.children).toHaveLength(1);
   });
 
   test('restarts a crashed server at most twice, then fails visibly', async () => {

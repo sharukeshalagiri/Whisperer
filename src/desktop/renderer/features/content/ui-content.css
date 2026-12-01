@@ -31,6 +31,7 @@
 .ui-tabs > button:hover { color: var(--ui-ink); }
 .ui-tabs > button.is-active { border-color: var(--ui-ink); }
 .ui-tabs__actions { align-items: center; display: flex; gap: 7px; margin-left: auto; }
+.ui-tabs[role='toolbar'] { min-height: 46px; }
 .ui-tabs__search { align-items: center; border: 1px solid var(--ui-line); border-radius: 7px; color: var(--ui-muted); display: flex; gap: 5px; min-height: 31px; padding: 0 5px 0 8px; width: 180px; }
 .ui-tabs__search input { background: transparent; border: 0; color: var(--ui-ink); min-width: 0; outline: 0; width: 100%; }
 .ui-tabs__search button { align-items: center; background: transparent; border: 0; color: var(--ui-muted); cursor: pointer; display: inline-flex; padding: 2px; }
@@ -110,6 +111,7 @@
 .ui-meeting-detail__actions { display: flex; flex: none; gap: 8px; }
 .ui-meeting-detail__body { max-width: 660px; padding-top: 22px; }
 .ui-meeting-audio { display: block; margin: 0 0 13px; max-width: 100%; width: 100%; }
+.ui-meeting-audio-parts { align-items: center; display: flex; gap: 8px; margin: -5px 0 11px; color: var(--ui-muted); font-size: .8rem; }
 .ui-meeting-detail__no-audio { color: var(--ui-muted); font-size: .87rem; margin: 0 0 14px; }
 .ui-meeting-detail .ui-capability-note { background: transparent; border: 0; border-top: 1px solid var(--ui-line); margin-top: 23px; padding: 15px 0 0; }
 

@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { execFile } from 'node:child_process';
-import { appendFileSync, copyFileSync, createReadStream, existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
+import { appendFileSync, constants, copyFileSync, createReadStream, existsSync, lstatSync, mkdirSync, openAsBlob, readFileSync, realpathSync, renameSync, rmSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
+import { readFile } from 'node:fs/promises';
 import { Readable } from 'node:stream';
 import { release } from 'node:os';
 import { basename, extname, isAbsolute, join, relative } from 'node:path';
@@ -67,10 +68,16 @@ import { UpdateService } from './services/UpdateService';
 import { RELEASE_FEED } from '../shared/releases';
 import { LocalStore, openLocalStore } from './storage/LocalStore';
 import { localAssetType, resolveLocalAsset } from './runtime/LocalAssetResolver';
+import { transcribeDictation } from './runtime/DictationRetry';
+import { exportPartName, meetingAudioParts } from './runtime/MeetingAudioParts';
 import { RecordingCoordinator } from './runtime/RecordingCoordinator';
 import { applyRecordingPhaseReport } from './runtime/RecordingPhaseReport';
 import { TransformCoordinator } from './runtime/TransformCoordinator';
+import { channelAllowed, windowRoleForRoute, type WindowRole } from './runtime/ChannelAccess';
+import { dataDirectoryOverride } from './runtime/DataDirectory';
+import { mediaCheckAllowed } from './runtime/MediaPermission';
 import { SenderGuard } from './runtime/SenderGuard';
+import { installWebContentsGuard } from './runtime/WebContentsGuard';
 import { clampOverlayBounds, dockOverlayBounds, dockOverlayWindowBounds, nearestOverlayDockEdge, parseOverlayDockEdge, type OverlayBounds, type OverlayPosition } from './runtime/OverlayGeometry';
 import { overlayHoverActions, overlayPresentation, overlayWindowLayout, TRANSFORM_POPUP_SIZES, TRANSFORM_POPUP_TIMEOUT_MS, type OverlayDockEdge } from '../shared/overlay';
 import { expandSpokenSnippets } from './runtime/SnippetExpander';
@@ -172,6 +179,8 @@ class DesktopMainRuntime {
   private readonly noteIdAliases = new Map<string, string>();
   private readonly windows = new Set<BrowserWindow>();
   private readonly senderGuard = new SenderGuard(() => [...this.windows].map((window) => window.webContents));
+  /** Each owned window's role, which decides the IPC channels it may use (audit B4). */
+  private readonly windowRoles = new WeakMap<Electron.WebContents, WindowRole | null>();
   private readonly recordingCoordinator = new RecordingCoordinator();
   private readonly logger: Logger;
   private readonly settings: SettingsService;
@@ -222,6 +231,7 @@ class DesktopMainRuntime {
         writeSentinel: (id) => clipboard.write([new ClipboardItem({ 'web application/x-whisperer-sentinel': id })]),
       },
       environment: process.env,
+      readTextFile: (path) => readFile(path, 'utf8'),
       execute: async (file, args, options) => {
         const result = await execFileAsync(file, [...args], options);
         return { stdout: result.stdout };
@@ -302,7 +312,8 @@ class DesktopMainRuntime {
     this.meetingSync = new MeetingSyncService(
       this.api,
       this.store,
-      (segment) => segment.audioPath && this.isContainedMeetingAudio(segment.audioPath) ? new Uint8Array(readFileSync(segment.audioPath)) : null,
+      // A file-backed blob: each upload attempt streams from disk instead of reading the segment into memory (audit E12).
+      async (segment) => segment.audioPath && this.isContainedMeetingAudio(segment.audioPath) ? openAsBlob(segment.audioPath, { type: segment.contentType }) : null,
       () => this.syncScopeToken(),
       (path) => { try { if (this.isContainedMeetingAudio(path)) rmSync(path, { force: true }); } catch { /* already gone */ } },
     );
@@ -418,14 +429,13 @@ class DesktopMainRuntime {
       const allowed = ['whisperer:', 'data:', 'blob:', 'devtools:'].includes(new URL(details.url).protocol);
       callback({ cancel: !allowed });
     });
-    session.defaultSession.setPermissionCheckHandler((contents, permission, requestingOrigin) => {
-      return Boolean(
-        this.hub?.webContents === contents
-          && permission === 'media'
-          && requestingOrigin === 'whisperer://local'
-          && (this.connected() || !this.settings.get().onboardingCompleted),
-      );
-    });
+    session.defaultSession.setPermissionCheckHandler((contents, permission, requestingOrigin, details) => mediaCheckAllowed({
+      fromHub: Boolean(contents) && this.hub?.webContents === contents,
+      permission,
+      origin: requestingOrigin,
+      mediaType: 'mediaType' in details ? details.mediaType : undefined,
+      ready: this.connected() || !this.settings.get().onboardingCompleted,
+    }));
     session.defaultSession.setPermissionRequestHandler((contents, permission, callback, details) => {
       const ownedHub = this.hub?.webContents === contents;
       const mediaTypes = ('mediaTypes' in details ? details.mediaTypes : undefined) ?? [];
@@ -447,10 +457,13 @@ class DesktopMainRuntime {
         preload: join(__dirname, '..', 'preload', 'index.js'),
         sandbox: true,
         webSecurity: true,
+        // DevTools in an app holding Accessibility or input permissions is a control channel (audit B6).
+        devTools: !app.isPackaged,
       },
       ...options,
     });
     this.windows.add(window);
+    this.windowRoles.set(window.webContents, windowRoleForRoute(route));
     const contentsId = window.webContents.id;
     window.on('closed', () => {
       this.windows.delete(window);
@@ -1186,7 +1199,14 @@ class DesktopMainRuntime {
     }
     this.erasingLocalData = true;
     try {
-      // The server holds most of the data, so nothing local is removed unless it succeeds.
+      // The server holds most of the data, so nothing local is removed unless it succeeds. A stopped
+      // server is started first (an installed runtime only; nothing downloads) (audit D10).
+      if (!this.localServer.connection()) {
+        await this.localServer.start().catch((error) => this.logger.warn(`On-device server start for erase failed: ${safeMessage(error)}`));
+        if (!this.localServer.connection()) {
+          throw Object.assign(new Error('The on-device server could not start, so nothing was deleted. Finish setting it up in Settings › Inference, then try again.'), { code: 'LOCAL_SERVER_UNAVAILABLE' });
+        }
+      }
       await this.localRequest('/v1/local/data', { method: 'DELETE' }, 60_000);
       // Late sync results and uploads for the erased scope must never write back.
       this.meetingScopeEpoch += 1;
@@ -1224,7 +1244,9 @@ class DesktopMainRuntime {
     this.handle(CHANNELS.auth.signOut, async () => {
       // In on-device mode this only forgets a retained remote session; device data stays.
       if (this.deviceMode()) { await this.api.signOut().catch(() => undefined); this.publishState(); return this.authState(); }
-      await this.api.signOut(); this.clearSession(); return this.authState();
+      const { revoked } = await this.api.signOut();
+      if (!revoked) this.logger.warn('Signed out on this device; the server could not be reached to end the session, which expires on its own.');
+      this.clearSession(); return this.authState();
     });
     this.handle(CHANNELS.settings.update, async (partial) => this.updateSettings(partial));
     this.handle(CHANNELS.settings.setConnectionMode, async ({ mode }) => this.setConnectionMode(mode));
@@ -1278,7 +1300,6 @@ class DesktopMainRuntime {
     this.handle(CHANNELS.overlay.startNotetaker, async (_payload, event) => this.startNotetakerFromOverlay(event));
     this.handle(CHANNELS.history.list, async () => this.history());
     this.handle(CHANNELS.history.delete, async ({ id }) => { this.store.deleteHistory(id); this.emit(CHANNELS.events.historyChanged, undefined); });
-    this.handle(CHANNELS.history.clear, async () => { this.store.clearHistory(); this.emit(CHANNELS.events.historyChanged, undefined); });
     this.handle(CHANNELS.history.copy, async ({ id }) => this.copyHistory(id));
     this.handle(CHANNELS.notes.list, async () => this.notes());
     this.handle(CHANNELS.notes.save, async (note) => this.saveNote(note));
@@ -1304,8 +1325,14 @@ class DesktopMainRuntime {
     this.handle(CHANNELS.meetings.delete, async ({ id }) => {
       if (this.meetingCapture?.id === id) throw new Error('Stop the recording before deleting this meeting.');
       const scopeEpoch = this.meetingScopeEpoch;
+      // Offline, the meeting goes now and the server delete waits in the outbox (audit A15); a
+      // refusal from the server itself still stops the delete.
+      let offline = false;
       try { await this.api.deleteMeeting(id); }
-      catch (error) { if (!(error instanceof ApiError && error.status === 404)) throw error; }
+      catch (error) {
+        if (error instanceof ApiError && error.status !== 404) throw error;
+        offline = !(error instanceof ApiError);
+      }
       if (scopeEpoch !== this.meetingScopeEpoch) throw new Error('The session changed.');
       const segments = this.store.listMeetingSegments(id);
       for (const segment of segments) {
@@ -1315,6 +1342,7 @@ class DesktopMainRuntime {
       }
       this.store.discardOutboxForEntity(id);
       this.removeMeeting(id);
+      if (offline) this.meetingSync.queueDelete(id);
       this.emit(CHANNELS.events.meetingsChanged, undefined);
     });
     this.handle(CHANNELS.meetings.captureStart, async ({ title }, event) => this.startMeeting(title, event));
@@ -1347,6 +1375,8 @@ class DesktopMainRuntime {
       return definitions;
     });
     this.handle(CHANNELS.transformations.start, async ({ definitionId }) => {
+      // No control uses this entry; acceptance drives the review flow through it (audit A19).
+      if (app.isPackaged) throw Object.assign(new Error('This control is not available.'), { code: 'FORBIDDEN' });
       const review = await this.transformCoordinator.start(definitionId);
       this.emit(CHANNELS.events.transformReview, review);
       return review;
@@ -1394,7 +1424,6 @@ class DesktopMainRuntime {
     this.handle(CHANNELS.window.openScratchpad, async ({ noteId }) => this.openScratchpad(noteId));
     this.handle(CHANNELS.clipboard.copy, async ({ text }) => { await clipboard.writeText(text); });
     this.handle(CHANNELS.diagnostics.export, async () => this.exportDiagnostics());
-    this.handle(CHANNELS.diagnostics.open, async () => { await shell.openPath(app.getPath('logs')); });
     this.handle(CHANNELS.updates.check, async () => this.updates.check());
     this.handle(CHANNELS.updates.open, async ({ target }) => this.openUpdate(target));
   }
@@ -1404,6 +1433,10 @@ class DesktopMainRuntime {
     ipcMain.handle(channel, async (event, payload) => {
       if (!event.senderFrame || !this.senderGuard.allows({ sender: event.sender, senderFrame: event.senderFrame })) {
         return { ok: false, error: { code: 'FORBIDDEN', message: 'This frame cannot use desktop controls.' } };
+      }
+      // Each window reaches only the controls it uses (audit B4).
+      if (!channelAllowed(this.windowRoles.get(event.sender), channel)) {
+        return { ok: false, error: { code: 'FORBIDDEN', message: 'This window cannot use that control.' } };
       }
       try {
         const parsed = IPC_RUNTIME_SPECS[channel].request.parse(payload);
@@ -1464,8 +1497,8 @@ class DesktopMainRuntime {
   /** Applies main-owned preference side effects and updates renderer-safe state. */
   private async updateSettings(partial: Record<string, unknown>): Promise<PublicSettings> {
     const update = { ...partial };
-    // Retained for backwards-compatible settings payloads; audio retention has no desktop implementation.
-    delete update.retainAudio;
+    // Open at login has no Linux implementation, so the setting is refused there (audit A18).
+    if (Object.hasOwn(update, 'launchAtLogin') && process.platform === 'linux') throw new Error('Open Whisperer at login is not available on Linux.');
     if (Object.hasOwn(update, 'microphoneId')) update.microphoneId = update.microphoneId ?? '';
     this.settings.update(update as never);
     if (Object.hasOwn(partial, 'shortcut') || Object.hasOwn(partial, 'scratchpadShortcut') || Object.hasOwn(partial, 'holdToTalk') || Object.hasOwn(partial, 'shortcutBindings') || Object.hasOwn(partial, 'onboardingCompleted') || Object.hasOwn(partial, 'transformsEnabled')) this.registerShortcut();
@@ -1552,7 +1585,7 @@ class DesktopMainRuntime {
     const submissionEpoch = this.recordingCancellationEpoch;
     this.publishState();
     try {
-      const result = await this.recordingCoordinator.submit((signal) => this.api.transcribe(submission, signal));
+      const result = await this.recordingCoordinator.submit((signal) => transcribeDictation((attemptSignal, timeoutMs) => this.api.transcribe(submission, attemptSignal, timeoutMs), { signal, durationMs: submission.durationMs }));
       if (submissionEpoch !== this.recordingCancellationEpoch) throw new Error('Transcription cancelled');
       const snippets = this.store.listSnippets();
       const expanded = expandSpokenSnippets(result.text, snippets);
@@ -1573,11 +1606,14 @@ class DesktopMainRuntime {
       // Without a paste, the clipboard is how the dictation reaches the user.
       if (!pasted) await clipboard.writeText(text);
       const entry: HistoryEntry = {
-        appName: null, createdAt: new Date().toISOString(),
+        // Only the app's name, captured with the paste target; never a window title (audit A7).
+        appName: this.captureTarget?.appName ?? null, createdAt: new Date().toISOString(),
         dictionaryReplacements: 'dictionaryReplacements' in result && typeof result.dictionaryReplacements === 'number' ? result.dictionaryReplacements : 0,
         durationMs: submission.durationMs, id: randomUUID(), language: this.settings.get().language || 'en', pasted, rawText, status: 'completed', text,
       };
       this.store.addHistory({ ...entry, createdAt: Date.parse(entry.createdAt) });
+      // Shown once in the pill, not stored: the server returned the text unpolished (audit A10).
+      if ('polishSkipped' in result && result.polishSkipped === true) entry.polishSkipped = true;
       // The server applies dictionary substitutions during transcription; never apply them a second time locally.
       this.store.enqueueOutbox({
         attempts: 0, createdAt: Date.now(), entityId: entry.id, id: `metric:${entry.id}`,
@@ -1585,6 +1621,7 @@ class DesktopMainRuntime {
           id: entry.id, createdAt: entry.createdAt, durationMs: entry.durationMs,
           outputWords: wordCount(text), correctedWords: correctedWordCount(rawText, text),
           dictionaryReplacements: entry.dictionaryReplacements,
+          ...(entry.appName ? { appName: entry.appName } : {}),
           timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC',
         }),
       });
@@ -1782,7 +1819,9 @@ class DesktopMainRuntime {
   private toSharedMeeting(meeting: import('./storage/models').LocalMeeting): Meeting {
     const segments = this.store.listMeetingSegments(meeting.id);
     const hasSegmentAudio = segments.some((segment) => Boolean(segment.audioPath && existsSync(segment.audioPath)));
+    const audioParts = meetingAudioParts(segments, meeting.audioPath, (path) => this.isContainedMeetingAudio(path)).length;
     return {
+      audioParts,
       durationMs: meeting.durationMs, endedAt: meeting.endedAt === undefined ? (meeting.status === 'complete' ? new Date(meeting.createdAt + meeting.durationMs).toISOString() : null) : meeting.endedAt === null ? null : new Date(meeting.endedAt).toISOString(),
       error: meeting.error ?? null, hasAudio: hasSegmentAudio || Boolean(meeting.audioPath && existsSync(meeting.audioPath)), historyEntryIds: meeting.historyEntryIds ?? [], id: meeting.id,
       revision: meeting.revision, startedAt: new Date(meeting.createdAt).toISOString(), summary: meeting.summary,
@@ -1803,7 +1842,7 @@ class DesktopMainRuntime {
       ? { ...prior, title: input.title, syncState: 'pending' }
       : { createdAt: Date.parse(input.startedAt), durationMs: input.durationMs, id, status: 'complete', summary: '', title: input.title, transcript: '', syncState: 'pending', transcriptStatus: 'idle', summaryStatus: 'idle' });
     if (!prior) this.meetingSync.queueCreate(this.store.getMeeting(id)!);
-    else this.meetingSync.queueMetadata({ id, title: input.title, revision: prior.revision ?? 1 });
+    else this.meetingSync.queueMetadata({ id, title: input.title, revision: prior.revision ?? 1, previousTitle: prior.title });
     await this.meetingSync.sync();
     this.emit(CHANNELS.events.meetingsChanged, undefined);
     return this.meetings().find((meeting) => meeting.id === id)!;
@@ -1883,6 +1922,9 @@ class DesktopMainRuntime {
   /** Starts a distinct local audio segment while preserving the existing meeting id and prior audio. */
   private async resumeMeeting(id: string, event: IpcMainInvokeEvent): Promise<MeetingCaptureState> {
     this.requireHub(event);
+    // The same guards as Start: never record into a scope that is switching or being erased (audit A20).
+    if (this.modeSwitch.switching()) throw new Error('Whisperer is switching servers. Try again in a moment.');
+    if (this.erasingLocalData) throw new Error('On-device data is being deleted. Try again in a moment.');
     if (this.meetingCapture) throw new Error('A meeting is already recording.');
     const meeting = this.store.getMeeting(id);
     if (!meeting) throw new Error('Meeting was not found.');
@@ -2083,13 +2125,36 @@ class DesktopMainRuntime {
   }
 
   /** Saves a scoped meeting's contained audio to a user-selected destination. */
+  /** Exports a meeting's audio: one file, or every part of a resumed meeting into a chosen folder (audit A12). */
   private async exportMeetingAudio(id: string): Promise<void> {
-    const audio = this.store.listMeetings().find((meeting) => meeting.id === id)?.audioPath;
-    if (!audio || !this.isContainedMeetingAudio(audio)) throw new Error('This meeting has no local audio.');
-    const options = { defaultPath: `meeting${extname(audio)}`, title: 'Export meeting audio' };
-    const result = this.hub ? await dialog.showSaveDialog(this.hub, options) : await dialog.showSaveDialog(options);
-    if (result.canceled || !result.filePath) return;
-    copyFileSync(audio, result.filePath);
+    const parts = this.meetingParts(id);
+    if (parts.length === 0) throw new Error('This meeting has no local audio.');
+    if (parts.length === 1) {
+      const options = { defaultPath: exportPartName(parts[0]!, 0, 1), title: 'Export meeting audio' };
+      const result = this.hub ? await dialog.showSaveDialog(this.hub, options) : await dialog.showSaveDialog(options);
+      if (result.canceled || !result.filePath) return;
+      copyFileSync(parts[0]!, result.filePath);
+      return;
+    }
+    const options: Electron.OpenDialogOptions = { title: `Choose a folder for the ${parts.length} parts of this recording`, buttonLabel: 'Export here', properties: ['openDirectory', 'createDirectory'] };
+    const result = this.hub ? await dialog.showOpenDialog(this.hub, options) : await dialog.showOpenDialog(options);
+    const folder = result.filePaths[0];
+    if (result.canceled || !folder) return;
+    // Each part is its own complete file; existing files are never overwritten.
+    parts.forEach((part, index) => {
+      try { copyFileSync(part, join(folder, exportPartName(part, index, parts.length)), constants.COPYFILE_EXCL); }
+      catch (error) {
+        if ((error as NodeJS.ErrnoException).code === 'EEXIST') throw new Error(`${exportPartName(part, index, parts.length)} already exists in that folder. Choose an empty folder.`, { cause: error });
+        throw error;
+      }
+    });
+  }
+
+  /** A completed meeting's playable local recordings, oldest first. */
+  private meetingParts(id: string): string[] {
+    const meeting = this.store.getMeeting(id);
+    if (!meeting) return [];
+    return meetingAudioParts(this.store.listMeetingSegments(id), meeting.audioPath, (path) => this.isContainedMeetingAudio(path));
   }
 
   /** Streams one signed-in account's completed local meeting audio, with byte ranges for seeking. */
@@ -2097,10 +2162,10 @@ class DesktopMainRuntime {
     try {
       const id = decodeURIComponent(url.pathname.slice('/meeting-audio/'.length));
       if (!/^[0-9a-f-]{36}$/i.test(id) || this.meetingCapture?.id === id || !this.connected()) return new Response(null, { status: 404 });
-      const meeting = this.store.getMeeting(id);
-      const segmentAudio = this.store.listMeetingSegments(id).find((segment) => segment.audioPath && this.isContainedMeetingAudio(segment.audioPath))?.audioPath;
-      // A single complete segment is playable; concatenating independent container files would corrupt codecs.
-      const audio = segmentAudio ?? meeting?.audioPath;
+      // Each segment is a complete file; concatenating container files would corrupt codecs, so a
+      // resumed meeting plays part by part (?part=N, from 0) (audit A12).
+      const part = Number(url.searchParams.get('part') ?? '0');
+      const audio = Number.isSafeInteger(part) && part >= 0 ? this.meetingParts(id)[part] : undefined;
       if (!audio || !this.isContainedMeetingAudio(audio)) return new Response(null, { status: 404 });
       const size = statSync(audio).size;
       const types: Record<string, string> = { '.webm': 'audio/webm', '.wav': 'audio/wav', '.mp3': 'audio/mpeg', '.m4a': 'audio/mp4', '.ogg': 'audio/ogg' };
@@ -2263,7 +2328,6 @@ function toPublicSettings(settings: ReturnType<SettingsService['get']>): PublicS
     microphoneId: settings.microphoneId || null,
     onboardingCompleted: settings.onboardingCompleted,
     polish: settings.polish,
-    retainAudio: settings.retainAudio,
     secureCredentials: settings.secureCredentials,
     shortcut: settings.shortcut,
     shortcutBindings: settings.shortcutBindings,
@@ -2294,13 +2358,17 @@ function isUnauthorized(error: unknown): boolean {
   return Boolean(error && typeof error === 'object' && 'status' in error && (error as { status?: unknown }).status === 401);
 }
 
-if (process.env.WHISPERER_DESKTOP_DATA_DIR) {
-  mkdirSync(process.env.WHISPERER_DESKTOP_DATA_DIR, { recursive: true, mode: 0o700 });
-  app.setPath('userData', process.env.WHISPERER_DESKTOP_DATA_DIR);
+// A test or benchmark profile; anything but a plain absolute local folder is ignored (audit B8).
+const dataDirectory = dataDirectoryOverride(process.env.WHISPERER_DESKTOP_DATA_DIR, process.platform);
+if (dataDirectory) {
+  mkdirSync(dataDirectory, { recursive: true, mode: 0o700 });
+  app.setPath('userData', dataDirectory);
 }
 
 // Every session, including the API and update partitions, must not download spellchecker dictionaries.
 configureSpellCheckerForAllSessions(app, process.platform);
+// Navigation, redirects, pop-ups and webviews are denied for every web contents, owned windows included (audit B5, B6).
+installWebContentsGuard(app, { allowDevTools: !app.isPackaged });
 
 const hasSingleInstanceLock = app.requestSingleInstanceLock();
 if (!hasSingleInstanceLock) app.quit();

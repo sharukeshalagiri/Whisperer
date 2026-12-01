@@ -26,4 +26,6 @@ RUN --mount=type=cache,target=/root/.cache/uv \
 
 USER whisperer
 EXPOSE 4318
-CMD ["uvicorn", "whisperer_api.main:app", "--host", "0.0.0.0", "--port", "4318"]
+# The access log would record request lines, including the OIDC authorization code on
+# /auth/callback (C10), so it stays off; errors still reach the server log.
+CMD ["uvicorn", "whisperer_api.main:app", "--host", "0.0.0.0", "--port", "4318", "--no-access-log"]

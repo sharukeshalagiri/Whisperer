@@ -14,6 +14,8 @@ describe('IPC contract', () => {
     expect(update.safeParse({ autoPaste: 'yes' }).success).toBe(false);
     expect(update.safeParse({ autoPaste: true, apiHost: 'https://evil.example' }).success).toBe(false);
     expect(update.safeParse({ __proto__: { polluted: true }, accessToken: 'x' }).success).toBe(false);
+    // Audio retention has no desktop implementation, so the setting is refused, not silently dropped (audit A18).
+    expect(update.safeParse({ retainAudio: true }).success).toBe(false);
 
     const submit = IPC_RUNTIME_SPECS[CHANNELS.recording.submit].request;
     expect(submit.safeParse({ audio: 'not bytes', durationMs: 1, contentType: 'audio/wav', filename: 'a.wav' }).success).toBe(false);

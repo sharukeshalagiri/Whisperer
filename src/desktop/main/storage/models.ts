@@ -118,7 +118,7 @@ export interface LocalMeetingSegment {
 /** A durable, scoped mutation that can be retried after an offline failure. */
 export interface LocalOutboxItem {
   id: string;
-  kind: 'meeting-create' | 'meeting-metadata' | 'meeting-resume' | 'meeting-finish' | 'meeting-segment' | 'meeting-transcript' | 'meeting-summary' | 'metric';
+  kind: 'meeting-create' | 'meeting-metadata' | 'meeting-resume' | 'meeting-finish' | 'meeting-segment' | 'meeting-transcript' | 'meeting-summary' | 'meeting-delete' | 'metric';
   entityId: string;
   payload: string;
   createdAt: number;

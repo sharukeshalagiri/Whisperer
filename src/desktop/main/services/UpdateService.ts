@@ -116,7 +116,7 @@ export class UpdateService {
     if (!Array.isArray(releases)) throw new Error('The release feed returned an unexpected response.');
     const newest = newestInstallable(releases as ForgeRelease[], platform, arch);
     if (!newest || compareVersions(newest.version, currentVersion) <= 0) return null;
-    // Validate here, not only at the IPC boundary: one malformed field must fail this check, not every state event, and only http(s) links may reach the browser.
+    // Validate here, not only at the IPC boundary: one malformed field must fail this check, not every state event, and only https links (plain http only to this computer) may reach the browser.
     const parsed = updateInfoSchema.safeParse({
       version: newest.version,
       name: newest.release.name?.trim() || `Whisperer ${newest.version}`,

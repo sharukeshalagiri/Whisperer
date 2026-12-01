@@ -23,6 +23,7 @@ flowchart LR
 | `bench_server.mjs` | Engine and meeting runs against the released `serve-local`, with model load time and peak memory. |
 | `bench_app.mjs` | Packaged app runs: setup, cold start, dictation latency into a separate window, idle memory, privacy session. |
 | `wer.py` | Word error rate against the references, lowercase with punctuation removed. |
+| `repair_sim.py` | Simulation check of dropped-passage repair: synthesized speech through the shipped windowing and repair, with a real decoder and injected drops, or with the real Parakeet model. Needs espeak-ng and pocketsphinx or onnx-asr. |
 | `window_check.py` | Read-only diagnostic: reruns the released inference code over the hour with a different decoding window length. |
 | `run_tests.sh` | Fresh API, desktop and end-to-end test runs with coverage. |
 | `run_all.sh` | Runs every phase in sequence and skips finished ones. |

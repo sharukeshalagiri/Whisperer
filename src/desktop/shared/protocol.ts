@@ -52,7 +52,6 @@ export const CHANNELS = {
   history: {
     list: 'history:list',
     delete: 'history:delete',
-    clear: 'history:clear',
     copy: 'history:copy',
   },
   notes: {
@@ -143,7 +142,6 @@ export const CHANNELS = {
   },
   diagnostics: {
     export: 'diagnostics:export',
-    open: 'diagnostics:open',
   },
   updates: {
     check: 'updates:check',
@@ -401,7 +399,6 @@ export const publicSettingsSchema = z
     launchAtLogin: z.boolean(),
     checkUpdatesAutomatically: z.boolean(),
     theme: themeSchema,
-    retainAudio: z.boolean(),
     holdToTalk: z.boolean(),
     showStatusBar: z.boolean(),
     syncAtStartup: z.boolean().default(false),
@@ -425,7 +422,6 @@ export const publicSettingsUpdateSchema = z
     launchAtLogin: z.boolean().optional(),
     checkUpdatesAutomatically: z.boolean().optional(),
     theme: themeSchema.optional(),
-    retainAudio: z.boolean().optional(),
     holdToTalk: z.boolean().optional(),
     showStatusBar: z.boolean().optional(),
     syncAtStartup: z.boolean().optional(),
@@ -483,14 +479,26 @@ export const meetingCaptureCommandSchema = z
 
 /** Validates the renderer-safe startup state. */
 /** Validates one offered release; main also applies it to feed data before keeping it. */
+/** Whether a release link may open: https anywhere, plain http only to this computer (audit B7). */
+export function isSafeReleaseUrl(value: string): boolean {
+  try {
+    const url = new URL(value)
+    return url.protocol === 'https:' || (url.protocol === 'http:' && ['127.0.0.1', 'localhost', '[::1]'].includes(url.hostname))
+  } catch {
+    return false
+  }
+}
+
+const releaseUrlSchema = z.url({ protocol: /^https?$/ }).refine(isSafeReleaseUrl, 'Release links must use https.')
+
 export const updateInfoSchema = z
   .object({
     version: nonEmptyString,
     name: nonEmptyString,
     prerelease: z.boolean(),
     publishedAt: timestampSchema.nullable(),
-    pageUrl: z.url({ protocol: /^https?$/ }),
-    downloadUrl: z.url({ protocol: /^https?$/ }),
+    pageUrl: releaseUrlSchema,
+    downloadUrl: releaseUrlSchema,
     assetName: nonEmptyString,
     bytes: z.number().int().nonnegative(),
   })
@@ -545,6 +553,7 @@ export const historyEntrySchema = z
     pasted: z.boolean(),
     status: z.enum(['processing', 'completed', 'failed']),
     dictionaryReplacements: z.number().int().nonnegative().optional(),
+    polishSkipped: z.boolean().optional(),
   })
   .strict()
 
@@ -656,6 +665,7 @@ export const meetingSchema = z
     durationMs: z.number().finite().nonnegative(),
     historyEntryIds: z.array(nonEmptyString),
     hasAudio: z.boolean(),
+    audioParts: z.number().int().nonnegative().max(1_000).optional(),
     transcript: z.string().optional(),
     transcriptRevision: z.number().int().nonnegative().optional(),
     summary: z.string().optional(),
@@ -952,10 +962,6 @@ export const IPC_RUNTIME_SPECS = {
     request: z.object({ id: nonEmptyString }).strict(),
     response: ipcResultSchema(z.undefined()),
   },
-  [CHANNELS.history.clear]: {
-    request: emptyRequestSchema,
-    response: ipcResultSchema(z.undefined()),
-  },
   [CHANNELS.history.copy]: {
     request: z.object({ id: nonEmptyString }).strict(),
     response: ipcResultSchema(z.undefined()),
@@ -1183,10 +1189,6 @@ export const IPC_RUNTIME_SPECS = {
   [CHANNELS.diagnostics.export]: {
     request: emptyRequestSchema,
     response: ipcResultSchema(diagnosticsExportSchema),
-  },
-  [CHANNELS.diagnostics.open]: {
-    request: emptyRequestSchema,
-    response: ipcResultSchema(z.undefined()),
   },
   [CHANNELS.updates.check]: {
     request: emptyRequestSchema,
