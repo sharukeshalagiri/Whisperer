@@ -39,7 +39,6 @@ function state(partial: Partial<PublicSettings>, server: Partial<LocalServerStat
       launchAtLogin: false,
       checkUpdatesAutomatically: false,
       theme: 'dark',
-      retainAudio: false,
       holdToTalk: false,
       showStatusBar: false,
       scratchpadInBar: false,

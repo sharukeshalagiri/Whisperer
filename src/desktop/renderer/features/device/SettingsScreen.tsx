@@ -350,12 +350,15 @@ export function SettingsScreen({
                 <option value="light">Light</option>
                 <option value="dark">Dark</option>
               </SelectRow>
-              <ToggleRow
-                checked={settings.launchAtLogin}
-                id="launch-at-login"
-                label="Open Whisperer at login"
-                onChange={saveCheckbox('launchAtLogin')}
-              />
+              {/* Open at login has no Linux implementation, so the switch is not shown there (audit A18). */}
+              {state.platform === 'linux' ? null : (
+                <ToggleRow
+                  checked={settings.launchAtLogin}
+                  id="launch-at-login"
+                  label="Open Whisperer at login"
+                  onChange={saveCheckbox('launchAtLogin')}
+                />
+              )}
               <ToggleRow
                 checked={settings.checkUpdatesAutomatically}
                 id="check-updates"

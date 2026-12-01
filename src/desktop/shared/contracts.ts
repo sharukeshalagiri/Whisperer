@@ -199,8 +199,6 @@ export interface PublicSettings {
   checkUpdatesAutomatically: boolean
   /** The requested light, dark, or operating-system appearance mode. */
   theme: Theme
-  /** Whether locally captured audio is retained after submission. */
-  retainAudio: boolean
   /** Whether the shortcut records only while held. */
   holdToTalk: boolean
   /** Whether the floating status bar is visible while signed in. */
@@ -232,7 +230,6 @@ export type PublicSettingsUpdate = Partial<
     | 'launchAtLogin'
     | 'checkUpdatesAutomatically'
     | 'theme'
-    | 'retainAudio'
     | 'holdToTalk'
     | 'showStatusBar'
     | 'syncAtStartup'

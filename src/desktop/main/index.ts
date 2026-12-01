@@ -1475,8 +1475,8 @@ class DesktopMainRuntime {
   /** Applies main-owned preference side effects and updates renderer-safe state. */
   private async updateSettings(partial: Record<string, unknown>): Promise<PublicSettings> {
     const update = { ...partial };
-    // Retained for backwards-compatible settings payloads; audio retention has no desktop implementation.
-    delete update.retainAudio;
+    // Open at login has no Linux implementation, so the setting is refused there (audit A18).
+    if (Object.hasOwn(update, 'launchAtLogin') && process.platform === 'linux') throw new Error('Open Whisperer at login is not available on Linux.');
     if (Object.hasOwn(update, 'microphoneId')) update.microphoneId = update.microphoneId ?? '';
     this.settings.update(update as never);
     if (Object.hasOwn(partial, 'shortcut') || Object.hasOwn(partial, 'scratchpadShortcut') || Object.hasOwn(partial, 'holdToTalk') || Object.hasOwn(partial, 'shortcutBindings') || Object.hasOwn(partial, 'onboardingCompleted') || Object.hasOwn(partial, 'transformsEnabled')) this.registerShortcut();
@@ -2276,7 +2276,6 @@ function toPublicSettings(settings: ReturnType<SettingsService['get']>): PublicS
     microphoneId: settings.microphoneId || null,
     onboardingCompleted: settings.onboardingCompleted,
     polish: settings.polish,
-    retainAudio: settings.retainAudio,
     secureCredentials: settings.secureCredentials,
     shortcut: settings.shortcut,
     shortcutBindings: settings.shortcutBindings,
