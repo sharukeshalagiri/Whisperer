@@ -111,6 +111,7 @@
 .ui-meeting-detail__actions { display: flex; flex: none; gap: 8px; }
 .ui-meeting-detail__body { max-width: 660px; padding-top: 22px; }
 .ui-meeting-audio { display: block; margin: 0 0 13px; max-width: 100%; width: 100%; }
+.ui-meeting-audio-parts { align-items: center; display: flex; gap: 8px; margin: -5px 0 11px; color: var(--ui-muted); font-size: .8rem; }
 .ui-meeting-detail__no-audio { color: var(--ui-muted); font-size: .87rem; margin: 0 0 14px; }
 .ui-meeting-detail .ui-capability-note { background: transparent; border: 0; border-top: 1px solid var(--ui-line); margin-top: 23px; padding: 15px 0 0; }
 

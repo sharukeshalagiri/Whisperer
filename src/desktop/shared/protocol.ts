@@ -654,6 +654,7 @@ export const meetingSchema = z
     durationMs: z.number().finite().nonnegative(),
     historyEntryIds: z.array(nonEmptyString),
     hasAudio: z.boolean(),
+    audioParts: z.number().int().nonnegative().max(1_000).optional(),
     transcript: z.string().optional(),
     transcriptRevision: z.number().int().nonnegative().optional(),
     summary: z.string().optional(),

@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { execFile } from 'node:child_process';
-import { appendFileSync, copyFileSync, createReadStream, existsSync, lstatSync, mkdirSync, openAsBlob, readFileSync, realpathSync, renameSync, rmSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
+import { appendFileSync, constants, copyFileSync, createReadStream, existsSync, lstatSync, mkdirSync, openAsBlob, readFileSync, realpathSync, renameSync, rmSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { Readable } from 'node:stream';
 import { release } from 'node:os';
@@ -68,6 +68,7 @@ import { UpdateService } from './services/UpdateService';
 import { RELEASE_FEED } from '../shared/releases';
 import { LocalStore, openLocalStore } from './storage/LocalStore';
 import { localAssetType, resolveLocalAsset } from './runtime/LocalAssetResolver';
+import { exportPartName, meetingAudioParts } from './runtime/MeetingAudioParts';
 import { RecordingCoordinator } from './runtime/RecordingCoordinator';
 import { applyRecordingPhaseReport } from './runtime/RecordingPhaseReport';
 import { TransformCoordinator } from './runtime/TransformCoordinator';
@@ -1803,7 +1804,9 @@ class DesktopMainRuntime {
   private toSharedMeeting(meeting: import('./storage/models').LocalMeeting): Meeting {
     const segments = this.store.listMeetingSegments(meeting.id);
     const hasSegmentAudio = segments.some((segment) => Boolean(segment.audioPath && existsSync(segment.audioPath)));
+    const audioParts = meetingAudioParts(segments, meeting.audioPath, (path) => this.isContainedMeetingAudio(path)).length;
     return {
+      audioParts,
       durationMs: meeting.durationMs, endedAt: meeting.endedAt === undefined ? (meeting.status === 'complete' ? new Date(meeting.createdAt + meeting.durationMs).toISOString() : null) : meeting.endedAt === null ? null : new Date(meeting.endedAt).toISOString(),
       error: meeting.error ?? null, hasAudio: hasSegmentAudio || Boolean(meeting.audioPath && existsSync(meeting.audioPath)), historyEntryIds: meeting.historyEntryIds ?? [], id: meeting.id,
       revision: meeting.revision, startedAt: new Date(meeting.createdAt).toISOString(), summary: meeting.summary,
@@ -2107,13 +2110,36 @@ class DesktopMainRuntime {
   }
 
   /** Saves a scoped meeting's contained audio to a user-selected destination. */
+  /** Exports a meeting's audio: one file, or every part of a resumed meeting into a chosen folder (audit A12). */
   private async exportMeetingAudio(id: string): Promise<void> {
-    const audio = this.store.listMeetings().find((meeting) => meeting.id === id)?.audioPath;
-    if (!audio || !this.isContainedMeetingAudio(audio)) throw new Error('This meeting has no local audio.');
-    const options = { defaultPath: `meeting${extname(audio)}`, title: 'Export meeting audio' };
-    const result = this.hub ? await dialog.showSaveDialog(this.hub, options) : await dialog.showSaveDialog(options);
-    if (result.canceled || !result.filePath) return;
-    copyFileSync(audio, result.filePath);
+    const parts = this.meetingParts(id);
+    if (parts.length === 0) throw new Error('This meeting has no local audio.');
+    if (parts.length === 1) {
+      const options = { defaultPath: exportPartName(parts[0]!, 0, 1), title: 'Export meeting audio' };
+      const result = this.hub ? await dialog.showSaveDialog(this.hub, options) : await dialog.showSaveDialog(options);
+      if (result.canceled || !result.filePath) return;
+      copyFileSync(parts[0]!, result.filePath);
+      return;
+    }
+    const options: Electron.OpenDialogOptions = { title: `Choose a folder for the ${parts.length} parts of this recording`, buttonLabel: 'Export here', properties: ['openDirectory', 'createDirectory'] };
+    const result = this.hub ? await dialog.showOpenDialog(this.hub, options) : await dialog.showOpenDialog(options);
+    const folder = result.filePaths[0];
+    if (result.canceled || !folder) return;
+    // Each part is its own complete file; existing files are never overwritten.
+    parts.forEach((part, index) => {
+      try { copyFileSync(part, join(folder, exportPartName(part, index, parts.length)), constants.COPYFILE_EXCL); }
+      catch (error) {
+        if ((error as NodeJS.ErrnoException).code === 'EEXIST') throw new Error(`${exportPartName(part, index, parts.length)} already exists in that folder. Choose an empty folder.`, { cause: error });
+        throw error;
+      }
+    });
+  }
+
+  /** A completed meeting's playable local recordings, oldest first. */
+  private meetingParts(id: string): string[] {
+    const meeting = this.store.getMeeting(id);
+    if (!meeting) return [];
+    return meetingAudioParts(this.store.listMeetingSegments(id), meeting.audioPath, (path) => this.isContainedMeetingAudio(path));
   }
 
   /** Streams one signed-in account's completed local meeting audio, with byte ranges for seeking. */
@@ -2121,10 +2147,10 @@ class DesktopMainRuntime {
     try {
       const id = decodeURIComponent(url.pathname.slice('/meeting-audio/'.length));
       if (!/^[0-9a-f-]{36}$/i.test(id) || this.meetingCapture?.id === id || !this.connected()) return new Response(null, { status: 404 });
-      const meeting = this.store.getMeeting(id);
-      const segmentAudio = this.store.listMeetingSegments(id).find((segment) => segment.audioPath && this.isContainedMeetingAudio(segment.audioPath))?.audioPath;
-      // A single complete segment is playable; concatenating independent container files would corrupt codecs.
-      const audio = segmentAudio ?? meeting?.audioPath;
+      // Each segment is a complete file; concatenating container files would corrupt codecs, so a
+      // resumed meeting plays part by part (?part=N, from 0) (audit A12).
+      const part = Number(url.searchParams.get('part') ?? '0');
+      const audio = Number.isSafeInteger(part) && part >= 0 ? this.meetingParts(id)[part] : undefined;
       if (!audio || !this.isContainedMeetingAudio(audio)) return new Response(null, { status: 404 });
       const size = statSync(audio).size;
       const types: Record<string, string> = { '.webm': 'audio/webm', '.wav': 'audio/wav', '.mp3': 'audio/mpeg', '.m4a': 'audio/mp4', '.ogg': 'audio/ogg' };

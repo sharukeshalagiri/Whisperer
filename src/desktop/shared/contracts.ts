@@ -514,6 +514,8 @@ export interface Meeting {
   historyEntryIds: string[]
   /** Whether locally retained or remotely available microphone audio exists. */
   hasAudio: boolean
+  /** How many separate local recordings a resumed meeting has; each plays and exports as its own part. */
+  audioParts?: number
   /** The authoritative transcript, when it has been created or cached. */
   transcript?: string
   /** Optimistic-concurrency revision of the transcript. */
