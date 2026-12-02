@@ -234,20 +234,14 @@ def test_oidc_device_resource_and_logout_flow(tmp_path: Path) -> None:
         )
         access_token = completion.json()["accessToken"]
         headers = {"Authorization": f"Bearer {access_token}"}
-        assert (
-            client.post(
-                "/v1/notes", headers=headers, json={"title": "n", "content": "c"}
-            ).status_code
-            == 201
+        response = client.post("/v1/notes", headers=headers, json={"title": "n", "content": "c"})
+        assert response.status_code == 201
+        response = client.post(
+            "/v1/dictionary",
+            headers=headers,
+            json={"phrase": "hello", "replacement": "HELLO"},
         )
-        assert (
-            client.post(
-                "/v1/dictionary",
-                headers=headers,
-                json={"phrase": "hello", "replacement": "HELLO"},
-            ).status_code
-            == 201
-        )
+        assert response.status_code == 201
         transcript = client.post(
             "/v1/transcriptions",
             headers=headers,
@@ -528,12 +522,10 @@ def test_replaying_a_rotated_refresh_token_revokes_the_whole_session(tmp_path: P
         assert client.get("/v1/notes", headers=headers).status_code == 200
         replay = client.post("/v1/auth/refresh", json={"refresh_token": first.refresh_token})
         assert replay.status_code == 401
-        assert (
-            client.post(
-                "/v1/auth/refresh", json={"refresh_token": successor["refreshToken"]}
-            ).status_code
-            == 401
+        response = client.post(
+            "/v1/auth/refresh", json={"refresh_token": successor["refreshToken"]}
         )
+        assert response.status_code == 401
         assert client.get("/v1/notes", headers=headers).status_code == 401
 
 

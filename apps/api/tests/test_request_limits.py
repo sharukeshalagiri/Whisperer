@@ -97,10 +97,8 @@ def test_streamed_oversized_uploads_are_refused(api: tuple[TestClient, dict[str,
 def test_ordinary_requests_still_work(api: tuple[TestClient, dict[str, str]]) -> None:
     """Normal authenticated writes pass through unchanged."""
     client, headers = api
-    assert (
-        client.post("/v1/notes", headers=headers, json={"title": "t", "content": "c"}).status_code
-        == 201
-    )
+    response = client.post("/v1/notes", headers=headers, json={"title": "t", "content": "c"})
+    assert response.status_code == 201
 
 
 def test_route_limits() -> None:
@@ -142,9 +140,8 @@ def test_gateway_routes_are_limited_per_account(tmp_path: Path) -> None:
         first, second = ({"Authorization": f"Bearer {token}"} for token in tokens)
         body = {"kind": "polish", "text": "hi"}
         for _ in range(2):
-            assert (
-                client.post("/v1/text-transformations", headers=first, json=body).status_code != 429
-            )
+            response = client.post("/v1/text-transformations", headers=first, json=body)
+            assert response.status_code != 429
         limited = client.post("/v1/text-transformations", headers=first, json=body)
         assert limited.status_code == 429
         assert int(limited.headers["retry-after"]) >= 1
