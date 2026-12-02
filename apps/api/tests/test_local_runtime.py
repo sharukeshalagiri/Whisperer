@@ -284,12 +284,10 @@ def test_dictation_uses_local_speech_endpoint_and_dictionary_once(
 ) -> None:
     """Transcribe through the configured speech endpoint and its own key."""
     client, _, upstream, _ = local
-    assert (
-        client.post(
-            "/v1/dictionary", headers=_auth(), json={"phrase": "teh", "replacement": "the"}
-        ).status_code
-        == 201
+    response = client.post(
+        "/v1/dictionary", headers=_auth(), json={"phrase": "teh", "replacement": "the"}
     )
+    assert response.status_code == 201
     response = client.post(
         "/v1/transcriptions",
         headers=_auth(),
@@ -327,12 +325,8 @@ def test_meeting_questions_require_device_auth_and_an_enabled_model(
     """
     client, _, upstream, _ = local
     identifier = str(uuid4())
-    assert (
-        client.post(
-            f"/v1/meetings/{identifier}/questions", json={"question": "Anything?"}
-        ).status_code
-        == 401
-    )
+    response = client.post(f"/v1/meetings/{identifier}/questions", json={"question": "Anything?"})
+    assert response.status_code == 401
     response = client.post(
         f"/v1/meetings/{identifier}/questions",
         headers=_auth(),
@@ -461,16 +455,12 @@ def test_delete_local_data_erases_every_owned_resource_and_audio(
     models = data / "models" / "kept.bin"
     models.parent.mkdir(parents=True, exist_ok=True)
     models.write_bytes(b"model")
-    assert (
-        client.post("/v1/notes", headers=_auth(), json={"title": "t", "content": "c"}).status_code
-        == 201
+    response = client.post("/v1/notes", headers=_auth(), json={"title": "t", "content": "c"})
+    assert response.status_code == 201
+    response = client.post(
+        "/v1/dictionary", headers=_auth(), json={"phrase": "teh", "replacement": "the"}
     )
-    assert (
-        client.post(
-            "/v1/dictionary", headers=_auth(), json={"phrase": "teh", "replacement": "the"}
-        ).status_code
-        == 201
-    )
+    assert response.status_code == 201
     dictated = client.post(
         "/v1/transcriptions",
         headers=_auth(),
