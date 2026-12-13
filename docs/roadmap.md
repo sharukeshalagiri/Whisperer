@@ -91,6 +91,8 @@ The November 2026 audit's critical, high and medium findings are fixed, and so a
 Dependabot pull requests that were closed rather than merged, and why.
 
 - **TypeScript 7 (#2, #30):** typescript-eslint 8.73 supports TypeScript below 6.1 only (`npm ci` fails with ERESOLVE), so TypeScript stays at 6.0.3. Electron 45, Vite 8 and electron-vite 6 from the same group are merged. `@types/node` follows the Node that Electron runs (24), not the newest major.
+- **`@types/node` 26:** stays on 24, the Node that Electron 45 runs.
+- **glob 7 inside electron-builder:** `@electron/asar` 3.4.1, which electron-builder 26.18 pins, calls glob 7's callback API, so glob cannot be raised to 14.0.6 by an override. The advisory (an absolute `ignore` pattern bypassed when `root` or `cwd` contains glob characters) only affects packaging on the build machine, with this repository's own paths, and nothing in the installed app. It clears when electron-builder moves to `@electron/asar` 4. `tar` in the same tool chain is raised to 8 by an override.
 - **cryptography 50 for Intel macOS (#10):** cryptography 49 and later publish no Intel macOS wheel, and Local mode installs with `--no-build`, so the Intel macOS pin stays at `cryptography<49`. Other platforms use cryptography 50. Three Dependabot alerts (X.509 path building and name constraints, PKCS#7 decryption) therefore stay open for that one build; Whisperer verifies TLS through Python's `ssl` module and uses neither the X.509 verifier nor PKCS#7, so they do not reach it. Revisit when an Intel macOS wheel is published or Intel Macs are no longer supported.
 
 ## Planned
